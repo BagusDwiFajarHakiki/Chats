@@ -408,12 +408,7 @@ final class ChatRoomViewController: UIViewController {
         for emoji in Self.quickReactions {
             let btn = UIButton(type: .system)
             btn.setTitle(emoji, for: .normal)
-            // Gunakan AppleColorEmoji font untuk support emoji dengan fallback
-            if #available(iOS 13.0, *) {
-                btn.titleLabel?.font = UIFont(descriptor: UIFontDescriptor(name: "AppleColorEmoji", size: 24), size: 24) ?? UIFont.systemFont(ofSize: 24)
-            } else {
-                btn.titleLabel?.font = UIFont.systemFont(ofSize: 24)
-            }
+            EmojiFixHelper.setupEmojiButton(btn, fontSize: 24)
             btn.accessibilityLabel = emoji
             btn.addTarget(self, action: #selector(handleFloatingEmojiTap(_:)), for: .touchUpInside)
             stack.addArrangedSubview(btn)
@@ -2857,11 +2852,35 @@ private final class MessageBubbleCell: UITableViewCell {
             messageLabel.isHidden = true
 
             let expectedId = event.eventId
-            MatrixService.shared.loadImage(for: event) { [weak self] img in
-                guard let self = self, self.currentEventId == expectedId else { return }
-                self.loadedImage = img
-                self.messageImageView.image = img
+            // Coba load dengan fallback retry
+            var retryCount = 0
+            let maxRetries = 2
+            
+            func attemptLoad() {
+                MatrixService.shared.loadImage(for: event) { [weak self] img in
+                    guard let self = self, self.currentEventId == expectedId else { return }
+                    if let img = img {
+                        self.loadedImage = img
+                        self.messageImageView.image = img
+                    } else if retryCount < maxRetries {
+                        retryCount += 1
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            attemptLoad()
+                        }
+                    } else {
+                        // Fallback: tampilkan placeholder untuk iOS 12
+                        if #available(iOS 13.0, *) {
+                            let placeholder = UIImage(systemName: "photo.fill")?.withTintColor(Theme.secondaryText, renderingMode: .alwaysOriginal)
+                            self.messageImageView.image = placeholder
+                        } else {
+                            // iOS 12: gunakan default placeholder (gray square atau nil)
+                            self.messageImageView.backgroundColor = Theme.cardBackground
+                            self.messageImageView.image = nil
+                        }
+                    }
+                }
             }
+            attemptLoad()
             return
         }
 
@@ -2894,11 +2913,24 @@ private final class MessageBubbleCell: UITableViewCell {
             imageWidthConstraint?.isActive = true
 
             let expectedId = event.eventId
-            MatrixService.shared.loadImage(for: event) { [weak self] img in
-                guard let self = self, self.currentEventId == expectedId else { return }
-                self.loadedImage = img
-                self.messageImageView.image = img
+            var retryCount = 0
+            let maxRetries = 2
+            
+            func attemptLoad() {
+                MatrixService.shared.loadImage(for: event) { [weak self] img in
+                    guard let self = self, self.currentEventId == expectedId else { return }
+                    if let img = img {
+                        self.loadedImage = img
+                        self.messageImageView.image = img
+                    } else if retryCount < maxRetries {
+                        retryCount += 1
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            attemptLoad()
+                        }
+                    }
+                }
             }
+            attemptLoad()
 
             if !ChatRoomMessageHelper.isImageFilename(body) {
                 textRowStack.isHidden = false
@@ -3117,13 +3149,24 @@ private final class MessageBubbleCell: UITableViewCell {
         for item in reactions.prefix(6) {
             let btn = UIButton(type: .system)
             btn.setTitle("\(item.reaction) \(item.count)", for: .normal)
-            btn.titleLabel?.font = UIFont.systemFont(ofSize: 12)
+            // Setup emoji font untuk reaction pill
+            if #available(iOS 13.0, *) {
+                // Create attributed string dengan emoji font untuk bagian reaction
+                let attrString = NSMutableAttributedString(string: "\(item.reaction) \(item.count)")
+                attrString.setAttributes(
+                    [NSAttributedString.Key.font: EmojiFixHelper.emojiFont(size: 12)],
+                    range: NSRange(location: 0, length: 1) // Hanya emoji character
+                )
+                btn.setAttributedTitle(attrString, for: .normal)
+            } else {
+                // iOS 12: gunakan simple font setup tanpa attributed string
+                btn.titleLabel?.font = UIFont.systemFont(ofSize: 12)
+            }
             let activeTextColor = Theme.isDark ? UIColor.white : Theme.waHeaderGreen
             btn.setTitleColor(item.myUserHasReacted ? activeTextColor : Theme.primaryText, for: .normal)
             btn.backgroundColor = item.myUserHasReacted ? Theme.waOutgoingBubble : Theme.cardBackground
             btn.layer.cornerRadius = 11
             btn.layer.borderWidth = 0.5
-            btn.layer.borderColor = Theme.separatorColor.cgColor
             btn.layer.borderColor = Theme.separatorColor.cgColor
             btn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
             btn.accessibilityLabel = item.reaction

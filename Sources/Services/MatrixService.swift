@@ -1703,12 +1703,13 @@ final class MatrixService {
             }
             
             if failedAvatarUsers.contains(directUserId) {
-                completion(nil)
+                DispatchQueue.main.async { completion(nil) }
                 return
             }
             
             if inFlightAvatarRooms.contains(room.roomId) {
-                // Sudah pending, jangan request lagi
+                // Sudah pending, return dengan nil dulu tapi tetap dalam pending state
+                DispatchQueue.main.async { completion(nil) }
                 return
             }
             

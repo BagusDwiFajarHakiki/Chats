@@ -217,6 +217,15 @@ final class ChatListViewController: UIViewController {
         verificationBanner.titleLabel?.numberOfLines = 2
         verificationBanner.titleLabel?.textAlignment = .center
         verificationBanner.setTitle("Perangkat belum diverifikasi — Ketuk untuk verifikasi emoji E2EE", for: .normal)
+        verificationBanner.titleLabel?.font = UIFont.systemFont(ofSize: 13)
+        // Setup emoji font untuk title
+        if #available(iOS 13.0, *) {
+            if let titleLabel = verificationBanner.titleLabel {
+                let attrString = NSMutableAttributedString(string: verificationBanner.title(for: .normal) ?? "")
+                attrString.addAttribute(NSAttributedString.Key.font, value: EmojiFixHelper.emojiFont(size: 13), range: NSRange(location: 0, length: attrString.length))
+                verificationBanner.setAttributedTitle(attrString, for: .normal)
+            }
+        }
         verificationBanner.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
         verificationBanner.addTarget(self, action: #selector(handleVerifyBannerTap), for: .touchUpInside)
         verificationBanner.translatesAutoresizingMaskIntoConstraints = false
