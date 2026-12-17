@@ -43,9 +43,9 @@ enum Theme {
         }
     }
 
-    private static let fontScaleKey = "beeperlite.fontScale"
-    private static let hideSpacesKey = "beeperlite.hideSpaces"
-    private static let hideEmptyRoomsKey = "beeperlite.hideEmptyRooms"
+    private static let fontScaleKey = "chats.fontScale"
+    private static let hideSpacesKey = "chats.hideSpaces"
+    private static let hideEmptyRoomsKey = "chats.hideEmptyRooms"
 
     static var currentFontScale: FontScale {
         get {
@@ -190,5 +190,5 @@ enum Theme {
 }
 
 extension Notification.Name {
-    static let themeDidChange = Notification.Name("BeeperLiteThemeDidChange")
+    static let themeDidChange = Notification.Name("ChatsThemeDidChange")
 }

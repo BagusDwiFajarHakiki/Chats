@@ -2,10 +2,10 @@ import UIKit
 import MatrixSDK
 
 extension Notification.Name {
-    static let matrixRoomsUpdated = Notification.Name("BeeperLiteMatrixRoomsUpdated")
-    static let matrixSessionStateChanged = Notification.Name("BeeperLiteMatrixSessionStateChanged")
-    static let matrixVerificationUpdated = Notification.Name("BeeperLiteMatrixVerificationUpdated")
-    static let matrixDidLogout = Notification.Name("BeeperLiteMatrixDidLogout")
+    static let matrixRoomsUpdated = Notification.Name("ChatsMatrixRoomsUpdated")
+    static let matrixSessionStateChanged = Notification.Name("ChatsMatrixSessionStateChanged")
+    static let matrixVerificationUpdated = Notification.Name("ChatsMatrixVerificationUpdated")
+    static let matrixDidLogout = Notification.Name("ChatsMatrixDidLogout")
 }
 
 /// Mengelola sesi Matrix, sinkronisasi ringan, penyimpanan lokal, media, dan E2EE.

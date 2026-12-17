@@ -16,15 +16,15 @@ Dibangun menggunakan **Swift + UIKit murni** dan **`MatrixSDK 0.23.19`** (menduk
 ## Cara Build `.ipa` di GitHub Actions
 1. Buat repository baru di GitHub dan *push* seluruh isi folder ini ke branch `main` (atau `master`).
 2. Buka tab **Actions** di repository GitHub kamu, lalu jalankan workflow **Build iOS 12 IPA** (otomatis jalan saat `git push` atau bisa manual via **Run workflow**).
-3. Setelah selesai, unduh artifact **`BeeperLite-iOS12-unsigned-ipa`** lalu ekstrak file `BeeperLite-iOS12-unsigned.ipa`.
+3. Setelah selesai, unduh artifact **`Chats-iOS12-unsigned-ipa`** lalu ekstrak file `Chats-iOS12-unsigned.ipa`.
 
 ## Cara Install ke iPhone 5s
-1. Gunakan **Sideloadly** (Windows) atau **AltStore** untuk memasang `BeeperLite-iOS12-unsigned.ipa` ke iPhone 5s dengan Apple ID kamu.
+1. Gunakan **Sideloadly** (Windows) atau **AltStore** untuk memasang `Chats-iOS12-unsigned.ipa` ke iPhone 5s dengan Apple ID kamu.
 2. Di iPhone 5s, buka **Settings → General → Device Management / Profiles** dan klik **Trust** pada profil Apple ID-mu.
    *(Catatan: Apple ID gratis perlu re-sign tiap 7 hari, kecuali perangkat sudah jailbreak dengan AppSync).*
 
 ## Cara Login & Verifikasi Pertama Kali
-1. Buka **Beeper Lite** → biarkan Homeserver di `https://matrix.beeper.com` → masukkan username (`@kamu:beeper.com`) dan password Matrix Beeper.
+1. Buka **Chats** → biarkan Homeserver di `https://matrix.beeper.com` → masukkan username (`@kamu:beeper.com`) dan password Matrix Beeper.
 2. Setelah masuk, ketuk banner kuning **"Perangkat belum diverifikasi"** (atau menu **Atur → Verifikasi Emoji via Beeper**).
 3. Setujui permintaan verifikasi yang muncul di aplikasi Beeper di HP utamamu, lalu cocokkan **7 emoji** yang tampil.
 4. Setelah terverifikasi, semua pesan WhatsApp terenkripsi akan otomatis terbuka.

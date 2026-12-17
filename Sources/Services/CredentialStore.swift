@@ -11,7 +11,7 @@ struct SavedCredentials: Codable {
 
 /// Menyimpan kredensial Matrix secara aman di iOS Keychain.
 enum CredentialStore {
-    private static let service = "com.beeperlite.app.credentials"
+    private static let service = "com.chats.app.credentials"
     private static let account = "primaryMatrixAccount"
 
     static func save(credentials: MXCredentials) {

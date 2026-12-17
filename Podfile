@@ -5,7 +5,7 @@ platform :ios, '12.0'
 use_frameworks!
 inhibit_all_warnings!
 
-target 'BeeperLite' do
+target 'Chats' do
   # MatrixSDK 0.23.19 adalah versi terakhir yang mendukung iOS 11/12 secara native
   # sekaligus sudah membawa patch keamanan CVE-2022-39255 & CVE-2022-39257 + OLMKit E2EE.
   pod 'MatrixSDK', '0.23.19'
