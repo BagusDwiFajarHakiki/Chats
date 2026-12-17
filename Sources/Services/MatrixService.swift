@@ -1,5 +1,13 @@
 import UIKit
 import MatrixSDK
+import SDWebImage
+
+struct RoomLastMessageInfo {
+    let preview: String
+    let isOutgoing: Bool
+    let sentState: MXEventSentState
+    let isReadByOther: Bool
+}
 
 extension Notification.Name {
     static let matrixRoomsUpdated = Notification.Name("ChatsMatrixRoomsUpdated")
@@ -23,9 +31,16 @@ final class MatrixService {
     private let imageCache = NSCache<NSString, UIImage>()
     private let mediaURLCache = NSCache<NSString, NSURL>()
     private var resolvedAvatarUrls: [String: String] = [:]
+    private var resolvedUserAvatarUrls: [String: String] = [:]
+    private var cachedUserDisplayNames: [String: String] = [:]
+    private var cachedRoomDisplayNames: [String: String] = [:]
+    private var reRequestedSessionIds = Set<String>()
+    private var loadedStateRooms = Set<String>()
     private var failedAvatarUsers = Set<String>()
     private var inFlightAvatarRooms = Set<String>()
     private var cachedLastPreviews: [String: String] = [:]
+    private var cachedReadTimestamps: [String: UInt64] = [:]
+    private var lastReceiptCheckDates: [String: Date] = [:]
     private var resetSummaryAttempted = Set<String>()
     private var roomsUpdateWorkItem: DispatchWorkItem?
     private let openedViewOnceKey = "chats.openedViewOnceEventIds"
@@ -246,9 +261,16 @@ final class MatrixService {
         imageCache.removeAllObjects()
         mediaURLCache.removeAllObjects()
         resolvedAvatarUrls.removeAll()
+        resolvedUserAvatarUrls.removeAll()
+        cachedUserDisplayNames.removeAll()
+        cachedRoomDisplayNames.removeAll()
+        reRequestedSessionIds.removeAll()
+        loadedStateRooms.removeAll()
         failedAvatarUsers.removeAll()
         inFlightAvatarRooms.removeAll()
         cachedLastPreviews.removeAll()
+        cachedReadTimestamps.removeAll()
+        lastReceiptCheckDates.removeAll()
         resetSummaryAttempted.removeAll()
         NotificationCenter.default.post(name: .matrixDidLogout, object: nil)
     }
@@ -464,22 +486,64 @@ final class MatrixService {
 
     private func restoreLatestKeyBackupDirectly(crypto: MXCrypto, secret: String, isRecoveryKey: Bool) {
         guard let backup = crypto.backup else { return }
-        _ = backup.version(nil, success: { version in
+        _ = backup.version(nil, success: { [weak self] version in
             guard let version = version else { return }
-            if isRecoveryKey {
-                _ = backup.restore(version, withRecoveryKey: secret, room: nil, session: nil, success: { _, _ in
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
-                    }
-                }, failure: { _ in })
+            let onRestored: (UInt, UInt) -> Void = { _, _ in
+                DispatchQueue.main.async {
+                    self?.cachedLastPreviews.removeAll()
+                    self?.resetSummaryAttempted.removeAll()
+                    NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                    NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                }
+            }
+            if backup.hasPrivateKeyInCryptoStore {
+                _ = backup.restore(usingPrivateKeyKeyBackup: version, room: nil, session: nil, success: onRestored, failure: { _ in })
+            } else if isRecoveryKey {
+                _ = backup.restore(version, withRecoveryKey: secret, room: nil, session: nil, success: onRestored, failure: { _ in })
             } else {
-                _ = backup.restore(version, withPassword: secret, room: nil, session: nil, success: { _, _ in
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
-                    }
-                }, failure: { _ in })
+                _ = backup.restore(version, withPassword: secret, room: nil, session: nil, success: onRestored, failure: { _ in })
             }
         }, failure: { _ in })
+    }
+
+    func retryDecrypting(events: [MXEvent], in room: MXRoom, timelineId: String?, completion: @escaping () -> Void) {
+        guard let session = session else { return }
+        let undecrypted = events.filter { $0.eventType == .roomEncrypted }
+        guard !undecrypted.isEmpty else { return }
+
+        session.decryptEvents(undecrypted, inTimeline: timelineId) { [weak self] failed in
+            DispatchQueue.main.async {
+                completion()
+            }
+            let remaining = failed ?? []
+            guard !remaining.isEmpty, let self = self, let crypto = session.crypto else { return }
+
+            if let backup = crypto.backup, backup.hasPrivateKeyInCryptoStore {
+                _ = backup.version(nil, success: { version in
+                    guard let version = version else { return }
+                    _ = backup.restore(usingPrivateKeyKeyBackup: version, room: room.roomId, session: nil, success: { _, imported in
+                        guard imported > 0 else { return }
+                        session.decryptEvents(remaining, inTimeline: timelineId) { _ in
+                            DispatchQueue.main.async {
+                                self.cachedLastPreviews.removeValue(forKey: room.roomId)
+                                completion()
+                                NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                            }
+                        }
+                    }, failure: { _ in })
+                }, failure: { _ in })
+            }
+
+            var requestedThisBatch = 0
+            for ev in remaining where requestedThisBatch < 6 {
+                let sid = (ev.wireContent?["session_id"] as? String) ?? ev.eventId ?? ""
+                if !sid.isEmpty && !self.reRequestedSessionIds.contains(sid) {
+                    self.reRequestedSessionIds.insert(sid)
+                    requestedThisBatch += 1
+                    crypto.reRequestRoomKey(for: ev)
+                }
+            }
+        }
     }
 
     private func restoreFromServerKeyBackup(
@@ -590,11 +654,217 @@ final class MatrixService {
         }
     }
 
+    private func isBridgeBotName(_ name: String) -> Bool {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.contains("whatsapp bridge bot") || lower == "whatsappbot" || lower == "whatsapp bridge"
+    }
+
+    private func isBridgeBotUserId(_ userId: String) -> Bool {
+        let lower = userId.lowercased()
+        return lower.contains("whatsappbot") || lower.contains("bridgebot")
+    }
+
     func displayName(for room: MXRoom) -> String {
-        if let name = room.summary?.displayname?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        let rawName = room.summary?.displayname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !rawName.isEmpty && !isBridgeBotName(rawName) {
+            cachedRoomDisplayNames[room.roomId] = rawName
+            return rawName
+        }
+
+        if let cached = cachedRoomDisplayNames[room.roomId], !cached.isEmpty {
+            return cached
+        }
+
+        if let directUserId = room.summary?.directUserId, !isBridgeBotUserId(directUserId) {
+            let resolved = resolveSenderName(for: directUserId, in: room)
+            if !resolved.isEmpty && !isBridgeBotName(resolved) {
+                cachedRoomDisplayNames[room.roomId] = resolved
+                return resolved
+            }
+        }
+
+        loadRoomMembersAndTitle(for: room)
+        return rawName.isEmpty ? room.roomId : rawName
+    }
+
+    private func loadRoomMembersAndTitle(for room: MXRoom) {
+        guard !loadedStateRooms.contains(room.roomId) else { return }
+        loadedStateRooms.insert(room.roomId)
+        let myId = session?.myUserId
+        room.state { [weak self] state in
+            guard let self = self, let state = state else { return }
+            var changed = false
+            if let stateName = state.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !stateName.isEmpty,
+               !self.isBridgeBotName(stateName) {
+                self.cachedRoomDisplayNames[room.roomId] = stateName
+                changed = true
+            }
+
+            for member in (state.members.members ?? []) {
+                guard let uid = member.userId else { continue }
+                if let name = member.displayname, !name.isEmpty {
+                    self.cachedUserDisplayNames[uid] = name
+                }
+                if let av = member.avatarUrl, !av.isEmpty {
+                    self.resolvedUserAvatarUrls[uid] = av
+                }
+                if !changed,
+                   uid != myId,
+                   !self.isBridgeBotUserId(uid),
+                   let name = member.displayname?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !name.isEmpty,
+                   !self.isBridgeBotName(name) {
+                    self.cachedRoomDisplayNames[room.roomId] = name
+                    changed = true
+                }
+            }
+            if changed {
+                self.scheduleRoomsUpdatedNotification()
+            }
+        }
+    }
+
+    func triggerManualSync(completion: @escaping () -> Void) {
+        guard let session = session else {
+            DispatchQueue.main.async { completion() }
+            return
+        }
+        ChatPreferences.shared.syncFromServerAccountData(session)
+        ChatPreferences.shared.syncPushRulesUpdated(session)
+        cachedLastPreviews.removeAll()
+        resetSummaryAttempted.removeAll()
+        lastReceiptCheckDates.removeAll()
+
+        let finish: () -> Void = { [weak self] in
+            DispatchQueue.main.async {
+                self?.cachedLastPreviews.removeAll()
+                NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                completion()
+            }
+        }
+
+        if session.state == .paused || session.isResumable {
+            session.resume {
+                finish()
+            }
+        } else if session.isPauseable {
+            session.pause()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                session.resume {
+                    finish()
+                }
+            }
+        } else {
+            finish()
+        }
+    }
+
+    func lastMessageInfo(for room: MXRoom) -> RoomLastMessageInfo {
+        guard let summary = room.summary else {
+            return RoomLastMessageInfo(preview: "", isOutgoing: false, sentState: MXEventSentStateSent, isReadByOther: false)
+        }
+        if summary.membership == .invite {
+            return RoomLastMessageInfo(preview: "Undangan obrolan baru", isOutgoing: false, sentState: MXEventSentStateSent, isReadByOther: false)
+        }
+
+        let myUserId = session?.myUserId
+        let last = summary.lastMessage
+        let isOutgoing = (last?.sender != nil && last?.sender == myUserId)
+        let isGroup = !summary.isDirect
+
+        var sentState: MXEventSentState = MXEventSentStateSent
+        if isOutgoing {
+            if let lastId = last?.eventId,
+               let pending = (room.outgoingMessages() ?? []).first(where: { $0.eventId == lastId }) {
+                sentState = pending.sentState
+            } else if summary.sentStatus == .sentFailed || summary.sentStatus == .sentFailedDueToUnknownDevices {
+                sentState = MXEventSentStateFailed
+            }
+        }
+
+        var isReadByOther = false
+        if isOutgoing, let last = last, sentState == MXEventSentStateSent {
+            isReadByOther = last.originServerTs <= (cachedReadTimestamps[room.roomId] ?? 0)
+            let lastCheck = lastReceiptCheckDates[room.roomId] ?? .distantPast
+            if Date().timeIntervalSince(lastCheck) > 8, let eventId = last.eventId {
+                lastReceiptCheckDates[room.roomId] = Date()
+                room.getEventReceipts(eventId, sorted: false) { [weak self] receipts in
+                    guard let self = self, !receipts.isEmpty else { return }
+                    let prev = self.cachedReadTimestamps[room.roomId] ?? 0
+                    if last.originServerTs > prev {
+                        self.cachedReadTimestamps[room.roomId] = last.originServerTs
+                        self.scheduleRoomsUpdatedNotification()
+                    }
+                }
+            }
+        }
+
+        var rawPreview = lastMessagePreview(for: room)
+        if rawPreview.hasPrefix("> ") {
+            rawPreview = stripReplyFallback(from: rawPreview)
+        }
+
+        if isGroup && !isOutgoing, let senderId = last?.sender {
+            let senderName = resolveSenderName(for: senderId, in: room)
+            if !senderName.isEmpty && !rawPreview.hasPrefix("\(senderName): ") {
+                rawPreview = "\(senderName): \(rawPreview)"
+            }
+        }
+
+        return RoomLastMessageInfo(
+            preview: rawPreview,
+            isOutgoing: isOutgoing,
+            sentState: sentState,
+            isReadByOther: isReadByOther
+        )
+    }
+
+    private func resolveSenderName(for userId: String, in room: MXRoom) -> String {
+        if let cached = cachedUserDisplayNames[userId], !cached.isEmpty {
+            return cached
+        }
+        if let user = session?.user(withUserId: userId), let name = user.displayname, !name.isEmpty {
+            cachedUserDisplayNames[userId] = name
             return name
         }
-        return room.roomId
+        if !loadedStateRooms.contains(room.roomId) {
+            loadedStateRooms.insert(room.roomId)
+            room.state { [weak self] state in
+                guard let self = self, let members = state?.members.members else { return }
+                for member in members {
+                    if let uid = member.userId {
+                        if let name = member.displayname, !name.isEmpty {
+                            self.cachedUserDisplayNames[uid] = name
+                        }
+                        if let av = member.avatarUrl, !av.isEmpty {
+                            self.resolvedUserAvatarUrls[uid] = av
+                        }
+                    }
+                }
+                self.scheduleRoomsUpdatedNotification()
+            }
+        }
+        if userId.hasPrefix("@") {
+            let trimmed = String(userId.dropFirst())
+            if let colonIdx = trimmed.firstIndex(of: ":") {
+                return String(trimmed[..<colonIdx])
+            }
+            return trimmed
+        }
+        return userId
+    }
+
+    private func stripReplyFallback(from text: String) -> String {
+        var lines = text.components(separatedBy: .newlines)
+        while let first = lines.first, first.hasPrefix(">") {
+            lines.removeFirst()
+        }
+        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeFirst()
+        }
+        let cleaned = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? text : cleaned
     }
 
     func lastMessagePreview(for room: MXRoom) -> String {
@@ -618,7 +888,8 @@ final class MatrixService {
             var checked = 0
             while checked < 15, let event = enumerator.nextEvent {
                 checked += 1
-                if event.eventType == .roomMessage && !event.isRedactedEvent() && !event.isEdit() {
+                let isSupported = (event.eventType == .roomMessage || event.eventType == .sticker || event.type == kMXEventTypeStringSticker)
+                if isSupported && !event.isRedactedEvent() && !event.isEdit() {
                     let preview = formatEventPreview(event)
                     cachedLastPreviews[room.roomId] = preview
                     return preview
@@ -636,15 +907,23 @@ final class MatrixService {
     }
 
     private func formatEventPreview(_ event: MXEvent) -> String {
+        if event.eventType == .sticker || event.type == kMXEventTypeStringSticker {
+            return "🎨 Stiker"
+        }
         let content = event.content ?? [:]
         let msgType = content["msgtype"] as? String
         let body = (content["body"] as? String) ?? ""
+        let info = content["info"] as? [String: Any]
+        let mime = (info?["mimetype"] as? String)?.lowercased() ?? ""
+        if msgType == "m.image" && (mime == "image/gif" || body.lowercased().hasSuffix(".gif")) {
+            return "👾 GIF"
+        }
         switch msgType {
         case "m.image": return "📷 Foto"
         case "m.audio": return "🎤 Pesan suara"
         case "m.video": return "🎬 Video"
         case "m.file": return "📎 \(body.isEmpty ? "Berkas" : body)"
-        default: return body.isEmpty ? "Pesan" : body
+        default: return body.isEmpty ? "Pesan" : stripReplyFallback(from: body)
         }
     }
 
@@ -731,6 +1010,60 @@ final class MatrixService {
     }
 
     // MARK: - Media Download (Avatar, Gambar, Video, Voice Note — Plain & Encrypted)
+
+    func cachedUserAvatar(for userId: String) -> UIImage? {
+        if let mxc = resolvedUserAvatarUrls[userId],
+           let img = imageCache.object(forKey: ("avatar_" + mxc) as NSString) {
+            return img
+        }
+        if let userAvatar = session?.user(withUserId: userId)?.avatarUrl, !userAvatar.isEmpty {
+            resolvedUserAvatarUrls[userId] = userAvatar
+            if let img = imageCache.object(forKey: ("avatar_" + userAvatar) as NSString) {
+                return img
+            }
+        }
+        return nil
+    }
+
+    func loadUserAvatar(for userId: String, in roomState: MXRoomState?, completion: @escaping (UIImage?) -> Void) {
+        if let cached = cachedUserAvatar(for: userId) {
+            completion(cached)
+            return
+        }
+        if let memberUrl = roomState?.members.member(withUserId: userId)?.avatarUrl, !memberUrl.isEmpty {
+            resolvedUserAvatarUrls[userId] = memberUrl
+            downloadAvatar(from: memberUrl, roomId: userId, completion: completion)
+            return
+        }
+        if let userAvatar = session?.user(withUserId: userId)?.avatarUrl, !userAvatar.isEmpty {
+            resolvedUserAvatarUrls[userId] = userAvatar
+            downloadAvatar(from: userAvatar, roomId: userId, completion: completion)
+            return
+        }
+        if let resolved = resolvedUserAvatarUrls[userId], !resolved.isEmpty {
+            downloadAvatar(from: resolved, roomId: userId, completion: completion)
+            return
+        }
+        if failedAvatarUsers.contains(userId) || inFlightAvatarRooms.contains("user_" + userId) {
+            completion(nil)
+            return
+        }
+        guard let restClient = restClient else {
+            completion(nil)
+            return
+        }
+        inFlightAvatarRooms.insert("user_" + userId)
+        restClient.avatarUrl(forUser: userId) { [weak self] (response: MXResponse<URL>) in
+            self?.inFlightAvatarRooms.remove("user_" + userId)
+            if let urlStr = response.value?.absoluteString, !urlStr.isEmpty {
+                self?.resolvedUserAvatarUrls[userId] = urlStr
+                self?.downloadAvatar(from: urlStr, roomId: userId, completion: completion)
+            } else {
+                self?.failedAvatarUsers.insert(userId)
+                DispatchQueue.main.async { completion(nil) }
+            }
+        }
+    }
 
     func cachedAvatar(for room: MXRoom) -> UIImage? {
         if let mxcUrl = room.summary?.avatar, !mxcUrl.isEmpty,
@@ -825,6 +1158,26 @@ final class MatrixService {
         )
     }
 
+    func cacheOutgoingImage(_ image: UIImage, forEventId eventId: String?) {
+        guard let eventId = eventId, !eventId.isEmpty else { return }
+        imageCache.setObject(image, forKey: eventId as NSString)
+    }
+
+    func cacheOutgoingMediaURL(_ url: URL, forEventId eventId: String?) {
+        guard let eventId = eventId, !eventId.isEmpty else { return }
+        mediaURLCache.setObject(url as NSURL, forKey: eventId as NSString)
+    }
+
+    func promoteOutgoingCache(from oldEventId: String?, to newEventId: String?) {
+        guard let oldId = oldEventId, let newId = newEventId, oldId != newId else { return }
+        if let img = imageCache.object(forKey: oldId as NSString) {
+            imageCache.setObject(img, forKey: newId as NSString)
+        }
+        if let url = mediaURLCache.object(forKey: oldId as NSString) {
+            mediaURLCache.setObject(url, forKey: newId as NSString)
+        }
+    }
+
     func loadImage(for event: MXEvent, completion: @escaping (UIImage?) -> Void) {
         let cacheKey = (event.eventId ?? UUID().uuidString) as NSString
         if let cached = imageCache.object(forKey: cacheKey) {
@@ -833,12 +1186,25 @@ final class MatrixService {
         }
 
         loadMediaFile(for: event) { [weak self] fileURL in
-            guard let fileURL = fileURL, let image = UIImage(contentsOfFile: fileURL.path) else {
+            guard let fileURL = fileURL else {
                 completion(nil)
                 return
             }
-            self?.imageCache.setObject(image, forKey: cacheKey)
-            completion(image)
+            DispatchQueue.global(qos: .userInitiated).async {
+                var decoded: UIImage?
+                if let data = try? Data(contentsOf: fileURL) {
+                    // SDAnimatedImage mendukung WebP statis/animasi (stiker) dan GIF animasi di iOS 12
+                    decoded = SDAnimatedImage(data: data) ?? UIImage.sd_image(with: data) ?? UIImage(data: data)
+                } else {
+                    decoded = UIImage(contentsOfFile: fileURL.path)
+                }
+                DispatchQueue.main.async {
+                    if let decoded = decoded {
+                        self?.imageCache.setObject(decoded, forKey: cacheKey)
+                    }
+                    completion(decoded)
+                }
+            }
         }
     }
 
@@ -858,7 +1224,9 @@ final class MatrixService {
         let content = event.content ?? [:]
         let folder = "ChatsMedia"
         let infoDict = content["info"] as? [String: Any]
-        let mimeType = (infoDict?["mimetype"] as? String) ?? defaultMimeType(for: content["msgtype"] as? String)
+        let isSticker = (event.eventType == .sticker || event.type == kMXEventTypeStringSticker)
+        let fallbackMime = isSticker ? "image/webp" : defaultMimeType(for: content["msgtype"] as? String)
+        let mimeType = (infoDict?["mimetype"] as? String) ?? fallbackMime
 
         let finishWithPath: (String) -> Void = { [weak self] rawPath in
             var finalURL = URL(fileURLWithPath: rawPath)
@@ -898,6 +1266,22 @@ final class MatrixService {
         }
 
         if let mxcUrl = content["url"] as? String, !mxcUrl.isEmpty {
+            if !mxcUrl.hasPrefix("mxc://") {
+                if FileManager.default.fileExists(atPath: mxcUrl) {
+                    finishWithPath(mxcUrl)
+                    return
+                }
+                if let roomId = event.roomId {
+                    let localCache: String? = MXMediaManager.cachePath(forMatrixContentURI: mxcUrl, andType: mimeType, inFolder: roomId)
+                    if let path = localCache, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
+                        finishWithPath(path)
+                        return
+                    }
+                }
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
             mediaManager.downloadMedia(
                 fromMatrixContentURI: mxcUrl,
                 withType: mimeType,

@@ -4,6 +4,7 @@ import MatrixSDK
 final class ChatListViewController: UIViewController {
 
     private let tableView = UITableView(frame: .zero, style: .plain)
+    private let refreshControl = UIRefreshControl()
     private let topSearchBar = UISearchBar()
     private let verificationBanner = UIButton(type: .system)
     private let syncTitleLabel = UILabel()
@@ -105,20 +106,28 @@ final class ChatListViewController: UIViewController {
         syncTitleLabel.text = ""
         navigationItem.titleView = syncTitleLabel
 
-        // Posisi kanan atas: ikon Cari di kiri ikon Settings (index 0 paling kanan di UIKit)
-        let gearButton = UIBarButtonItem(
-            image: IconFactory.gear(size: 22, color: .white),
-            style: .plain,
-            target: self,
-            action: #selector(openSettings)
-        )
-        let searchButton = UIBarButtonItem(
-            image: IconFactory.search(size: 20, color: .white),
-            style: .plain,
-            target: self,
-            action: #selector(openSearch)
-        )
-        navigationItem.rightBarButtonItems = [gearButton, searchButton]
+        // Posisi kanan atas: ikon Cari rapat di sebelah kiri ikon Settings
+        let searchBtn = UIButton(type: .system)
+        searchBtn.setImage(IconFactory.search(size: 19, color: .white), for: .normal)
+        searchBtn.tintColor = .white
+        searchBtn.addTarget(self, action: #selector(openSearch), for: .touchUpInside)
+        searchBtn.translatesAutoresizingMaskIntoConstraints = false
+        searchBtn.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        searchBtn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        let gearBtn = UIButton(type: .system)
+        gearBtn.setImage(IconFactory.gear(size: 21, color: .white), for: .normal)
+        gearBtn.tintColor = .white
+        gearBtn.addTarget(self, action: #selector(openSettings), for: .touchUpInside)
+        gearBtn.translatesAutoresizingMaskIntoConstraints = false
+        gearBtn.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        gearBtn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        let actionsStack = UIStackView(arrangedSubviews: [searchBtn, gearBtn])
+        actionsStack.axis = .horizontal
+        actionsStack.spacing = 2
+        actionsStack.alignment = .center
+        navigationItem.rightBarButtonItems = [UIBarButtonItem(customView: actionsStack)]
     }
 
     private func setupSearchBar() {
@@ -133,8 +142,15 @@ final class ChatListViewController: UIViewController {
     @objc private func openSearch() {
         isSearchActive = true
         topSearchBar.frame = CGRect(x: 0, y: 0, width: max(200, UIScreen.main.bounds.width - 96), height: 36)
-        setupNavigationBar()
-        updateSyncTitle()
+        if let navBar = navigationController?.navigationBar {
+            UIView.transition(with: navBar, duration: 0.22, options: [.transitionCrossDissolve], animations: {
+                self.setupNavigationBar()
+                self.updateSyncTitle()
+            })
+        } else {
+            setupNavigationBar()
+            updateSyncTitle()
+        }
         DispatchQueue.main.async { [weak self] in
             self?.topSearchBar.becomeFirstResponder()
         }
@@ -144,8 +160,15 @@ final class ChatListViewController: UIViewController {
         topSearchBar.resignFirstResponder()
         topSearchBar.text = ""
         isSearchActive = false
-        setupNavigationBar()
-        reloadRooms()
+        if let navBar = navigationController?.navigationBar {
+            UIView.transition(with: navBar, duration: 0.22, options: [.transitionCrossDissolve], animations: {
+                self.setupNavigationBar()
+                self.reloadRooms()
+            })
+        } else {
+            setupNavigationBar()
+            reloadRooms()
+        }
     }
 
     private func setupVerificationBanner() {
@@ -181,6 +204,10 @@ final class ChatListViewController: UIViewController {
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 78, bottom: 0, right: 0)
         tableView.tableFooterView = UIView()
 
+        refreshControl.tintColor = Theme.waTealGreen
+        refreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
+        tableView.refreshControl = refreshControl
+
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleRowLongPress(_:)))
         tableView.addGestureRecognizer(longPress)
 
@@ -198,9 +225,18 @@ final class ChatListViewController: UIViewController {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(reloadRooms), name: .matrixRoomsUpdated, object: nil)
         nc.addObserver(self, selector: #selector(handleThemeUpdate), name: .themeDidChange, object: nil)
-        nc.addObserver(self, selector: #selector(reloadRooms), name: .chatPreferencesDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleChatPreferencesChange), name: .chatPreferencesDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleSessionStateChange), name: .matrixSessionStateChanged, object: nil)
         nc.addObserver(self, selector: #selector(handleVerificationUpdate), name: .matrixVerificationUpdated, object: nil)
+    }
+
+    @objc private func handlePullToRefresh() {
+        syncTitleLabel.text = "Menyinkronkan..."
+        syncTitleLabel.sizeToFit()
+        MatrixService.shared.triggerManualSync { [weak self] in
+            self?.refreshControl.endRefreshing()
+            self?.reloadRooms()
+        }
     }
 
     @objc private func handleThemeUpdate() {
@@ -208,18 +244,107 @@ final class ChatListViewController: UIViewController {
         reloadRooms()
     }
 
+    @objc private func handleChatPreferencesChange() {
+        applyRoomsUpdate(animated: true)
+    }
+
     @objc private func reloadRooms() {
+        applyRoomsUpdate(animated: false)
+    }
+
+    private func applyRoomsUpdate(animated: Bool) {
         if !isVisible && !activeRooms.isEmpty {
             needsReloadWhenVisible = true
             return
         }
         needsReloadWhenVisible = false
         let query = topSearchBar.text ?? ""
-        activeRooms = MatrixService.shared.activeChatRooms(searchQuery: query)
-        archivedRooms = query.isEmpty ? MatrixService.shared.archivedChatRooms() : []
-        tableView.reloadData()
+        let newActive = MatrixService.shared.activeChatRooms(searchQuery: query)
+        let newArchived = query.isEmpty ? MatrixService.shared.archivedChatRooms() : []
+
+        let oldActiveIds = activeRooms.map { $0.roomId }
+        let newActiveIds = newActive.map { $0.roomId }
+        let oldHasArchive = !archivedRooms.isEmpty
+        let newHasArchive = !newArchived.isEmpty
+
+        let canAnimate = animated
+            && tableView.window != nil
+            && (!oldActiveIds.isEmpty || oldHasArchive)
+            && Set(oldActiveIds).count == oldActiveIds.count
+            && Set(newActiveIds).count == newActiveIds.count
+            && tableView.numberOfRows(inSection: 0) == (oldHasArchive ? 1 : 0)
+            && tableView.numberOfRows(inSection: 1) == oldActiveIds.count
+
+        if !canAnimate {
+            activeRooms = newActive
+            archivedRooms = newArchived
+            tableView.reloadData()
+            updateSyncTitle()
+            updateVerificationBanner()
+            return
+        }
+
+        let oldIndexById = Dictionary(uniqueKeysWithValues: oldActiveIds.enumerated().map { ($1, $0) })
+        let newIndexById = Dictionary(uniqueKeysWithValues: newActiveIds.enumerated().map { ($1, $0) })
+        let oldSet = Set(oldActiveIds)
+        let newSet = Set(newActiveIds)
+
+        let deletedRows = oldActiveIds.enumerated()
+            .filter { !newSet.contains($0.element) }
+            .map { IndexPath(row: $0.offset, section: 1) }
+        let insertedRows = newActiveIds.enumerated()
+            .filter { !oldSet.contains($0.element) }
+            .map { IndexPath(row: $0.offset, section: 1) }
+
+        var moves: [(IndexPath, IndexPath)] = []
+        for id in oldActiveIds where newSet.contains(id) {
+            if let from = oldIndexById[id], let to = newIndexById[id], from != to {
+                moves.append((IndexPath(row: from, section: 1), IndexPath(row: to, section: 1)))
+            }
+        }
+
+        tableView.performBatchUpdates({
+            self.activeRooms = newActive
+            self.archivedRooms = newArchived
+
+            if !oldHasArchive && newHasArchive {
+                self.tableView.insertRows(at: [IndexPath(row: 0, section: 0)], with: .top)
+            } else if oldHasArchive && !newHasArchive {
+                self.tableView.deleteRows(at: [IndexPath(row: 0, section: 0)], with: .top)
+            }
+
+            if !deletedRows.isEmpty {
+                self.tableView.deleteRows(at: deletedRows, with: .fade)
+            }
+            if !insertedRows.isEmpty {
+                self.tableView.insertRows(at: insertedRows, with: .automatic)
+            }
+            for (from, to) in moves {
+                self.tableView.moveRow(at: from, to: to)
+            }
+        }, completion: { _ in
+            self.refreshVisibleCellsSmoothly()
+        })
+
         updateSyncTitle()
         updateVerificationBanner()
+    }
+
+    private func refreshVisibleCellsSmoothly() {
+        for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+            if indexPath.section == 0, let cell = tableView.cellForRow(at: indexPath) as? ArchivedEntryCell {
+                UIView.transition(with: cell.contentView, duration: 0.2, options: [.transitionCrossDissolve]) {
+                    cell.configure(count: self.archivedRooms.count)
+                }
+            } else if indexPath.section == 1,
+                      indexPath.row < activeRooms.count,
+                      let cell = tableView.cellForRow(at: indexPath) as? ChatListCell {
+                let room = activeRooms[indexPath.row]
+                UIView.transition(with: cell.contentView, duration: 0.2, options: [.transitionCrossDissolve]) {
+                    cell.configure(with: room, showPinBadge: true)
+                }
+            }
+        }
     }
 
     @objc private func handleSessionStateChange() {
@@ -275,6 +400,7 @@ final class ChatListViewController: UIViewController {
     }
 
     @objc private func openSettings() {
+        view.endEditing(true)
         let vc = SettingsViewController()
         navigationController?.pushViewController(vc, animated: true)
     }
@@ -366,6 +492,7 @@ extension ChatListViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        view.endEditing(true)
 
         if indexPath.section == 0 {
             let archivedVC = ArchivedChatsViewController()
@@ -481,7 +608,7 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         ])
 
         NotificationCenter.default.addObserver(self, selector: #selector(reloadRooms), name: .matrixRoomsUpdated, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(reloadRooms), name: .chatPreferencesDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleChatPreferencesChange), name: .chatPreferencesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
         applyTheme()
         reloadRooms()
@@ -503,9 +630,66 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         tableView.reloadData()
     }
 
+    @objc private func handleChatPreferencesChange() {
+        applyArchivedRoomsUpdate(animated: true)
+    }
+
     @objc private func reloadRooms() {
-        rooms = MatrixService.shared.archivedChatRooms()
-        tableView.reloadData()
+        applyArchivedRoomsUpdate(animated: false)
+    }
+
+    private func applyArchivedRoomsUpdate(animated: Bool) {
+        let newRooms = MatrixService.shared.archivedChatRooms()
+        let oldIds = rooms.map { $0.roomId }
+        let newIds = newRooms.map { $0.roomId }
+
+        let canAnimate = animated
+            && tableView.window != nil
+            && !oldIds.isEmpty
+            && Set(oldIds).count == oldIds.count
+            && Set(newIds).count == newIds.count
+            && tableView.numberOfRows(inSection: 0) == oldIds.count
+
+        if !canAnimate {
+            rooms = newRooms
+            tableView.reloadData()
+            return
+        }
+
+        let oldIndexById = Dictionary(uniqueKeysWithValues: oldIds.enumerated().map { ($1, $0) })
+        let newIndexById = Dictionary(uniqueKeysWithValues: newIds.enumerated().map { ($1, $0) })
+        let oldSet = Set(oldIds)
+        let newSet = Set(newIds)
+
+        let deletes = oldIds.enumerated().filter { !newSet.contains($0.element) }.map { IndexPath(row: $0.offset, section: 0) }
+        let inserts = newIds.enumerated().filter { !oldSet.contains($0.element) }.map { IndexPath(row: $0.offset, section: 0) }
+        var moves: [(IndexPath, IndexPath)] = []
+        for id in oldIds where newSet.contains(id) {
+            if let from = oldIndexById[id], let to = newIndexById[id], from != to {
+                moves.append((IndexPath(row: from, section: 0), IndexPath(row: to, section: 0)))
+            }
+        }
+
+        tableView.performBatchUpdates({
+            self.rooms = newRooms
+            if !deletes.isEmpty {
+                self.tableView.deleteRows(at: deletes, with: .fade)
+            }
+            if !inserts.isEmpty {
+                self.tableView.insertRows(at: inserts, with: .automatic)
+            }
+            for (from, to) in moves {
+                self.tableView.moveRow(at: from, to: to)
+            }
+        }, completion: { _ in
+            for ip in self.tableView.indexPathsForVisibleRows ?? [] where ip.row < self.rooms.count {
+                if let cell = self.tableView.cellForRow(at: ip) as? ChatListCell {
+                    UIView.transition(with: cell.contentView, duration: 0.2, options: [.transitionCrossDissolve]) {
+                        cell.configure(with: self.rooms[ip.row], showPinBadge: false)
+                    }
+                }
+            }
+        })
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -522,6 +706,7 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        view.endEditing(true)
         let chatVC = ChatRoomViewController(room: rooms[indexPath.row])
         navigationController?.pushViewController(chatVC, animated: true)
     }
@@ -612,6 +797,8 @@ final class ChatListCell: UITableViewCell {
     private let nameLabel = UILabel()
     private var currentRoomId: String?
     private let timeLabel = UILabel()
+    private let previewStack = UIStackView()
+    private let statusIconView = UIImageView()
     private let messageLabel = UILabel()
     private let iconsStack = UIStackView()
     private let pinIconView = UIImageView()
@@ -653,10 +840,23 @@ final class ChatListCell: UITableViewCell {
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        statusIconView.contentMode = .scaleAspectFit
+        statusIconView.isHidden = true
+        statusIconView.translatesAutoresizingMaskIntoConstraints = false
+        statusIconView.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        statusIconView.heightAnchor.constraint(equalToConstant: 12).isActive = true
+
         messageLabel.textColor = Theme.secondaryText
         messageLabel.numberOfLines = 2
         messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        previewStack.axis = .horizontal
+        previewStack.spacing = 4
+        previewStack.alignment = .center
+        previewStack.translatesAutoresizingMaskIntoConstraints = false
+        previewStack.addArrangedSubview(statusIconView)
+        previewStack.addArrangedSubview(messageLabel)
 
         pinIconView.image = IconFactory.pin(size: 14, color: Theme.secondaryText)
         pinIconView.tintColor = Theme.secondaryText
@@ -694,7 +894,7 @@ final class ChatListCell: UITableViewCell {
         contentView.addSubview(avatarView)
         contentView.addSubview(nameLabel)
         contentView.addSubview(timeLabel)
-        contentView.addSubview(messageLabel)
+        contentView.addSubview(previewStack)
         contentView.addSubview(iconsStack)
 
         NSLayoutConstraint.activate([
@@ -718,12 +918,12 @@ final class ChatListCell: UITableViewCell {
             timeLabel.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
             timeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
 
-            messageLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
-            messageLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            messageLabel.trailingAnchor.constraint(lessThanOrEqualTo: iconsStack.leadingAnchor, constant: -8),
-            messageLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -10),
+            previewStack.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
+            previewStack.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            previewStack.trailingAnchor.constraint(lessThanOrEqualTo: iconsStack.leadingAnchor, constant: -8),
+            previewStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -10),
 
-            iconsStack.centerYAnchor.constraint(equalTo: messageLabel.centerYAnchor),
+            iconsStack.centerYAnchor.constraint(equalTo: previewStack.centerYAnchor),
             iconsStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
         ])
     }
@@ -758,7 +958,28 @@ final class ChatListCell: UITableViewCell {
             }
         }
 
-        messageLabel.text = MatrixService.shared.lastMessagePreview(for: room)
+        let lastInfo = MatrixService.shared.lastMessageInfo(for: room)
+        if lastInfo.isOutgoing {
+            switch lastInfo.sentState {
+            case MXEventSentStateSent:
+                statusIconView.isHidden = false
+                let color = lastInfo.isReadByOther ? Theme.waReadBlue : Theme.secondaryText
+                statusIconView.image = IconFactory.doubleCheck(width: 16, height: 12, color: color)
+                statusIconView.tintColor = color
+                messageLabel.text = lastInfo.preview
+            case MXEventSentStateFailed:
+                statusIconView.isHidden = true
+                messageLabel.text = "⚠️ \(lastInfo.preview)"
+            default:
+                statusIconView.isHidden = false
+                statusIconView.image = IconFactory.singleCheck(size: 12, color: Theme.secondaryText)
+                statusIconView.tintColor = Theme.secondaryText
+                messageLabel.text = lastInfo.preview
+            }
+        } else {
+            statusIconView.isHidden = true
+            messageLabel.text = lastInfo.preview
+        }
 
         let ts = room.summary?.lastMessage?.originServerTs ?? 0
         timeLabel.text = Theme.formatChatListTimestamp(ts)

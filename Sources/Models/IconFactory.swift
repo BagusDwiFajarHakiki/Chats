@@ -107,6 +107,24 @@ enum IconFactory {
         }
     }
 
+    static func backChevron(size: CGFloat = 20, color: UIColor = .white) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.125)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.66, y: h * 0.18))
+            path.addLine(to: CGPoint(x: w * 0.32, y: h * 0.50))
+            path.addLine(to: CGPoint(x: w * 0.66, y: h * 0.82))
+            ctx.addPath(path.cgPath)
+            ctx.strokePath()
+        }
+    }
+
     static func singleCheck(size: CGFloat = 14, color: UIColor = Theme.secondaryText) -> UIImage {
         return render(size: size, color: color) { ctx, rect in
             let w = rect.width

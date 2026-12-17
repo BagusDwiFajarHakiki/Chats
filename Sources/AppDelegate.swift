@@ -1,5 +1,7 @@
 import UIKit
 import MatrixSDK
+import SDWebImage
+import SDWebImageWebPCoder
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -7,6 +9,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        SDImageCodersManager.shared.addCoder(SDImageWebPCoder.shared)
         let sdkOptions = MXSDKOptions.sharedInstance()
         sdkOptions.enableCryptoWhenStartingMXSession = true
         sdkOptions.enableKeyBackupWhenStartingMXCrypto = true
@@ -97,7 +100,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     @objc private func handleThemeDidChange() {
-        applyThemeToWindowAndNavBar()
+        guard let win = window else {
+            applyThemeToWindowAndNavBar()
+            return
+        }
+        UIView.transition(with: win, duration: 0.25, options: [.transitionCrossDissolve], animations: {
+            self.applyThemeToWindowAndNavBar()
+        })
     }
 
     private func applyThemeToWindowAndNavBar() {

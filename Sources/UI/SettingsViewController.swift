@@ -227,22 +227,18 @@ final class SettingsViewController: UITableViewController {
     private func promptRecoveryKey() {
         let alert = UIAlertController(
             title: "Pulihkan Kunci Beeper",
-            message: "Masukkan Beeper Recovery Code (format EsT...) atau Passphrase untuk membuka riwayat pesan lama.",
+            message: "Masukkan Beeper Recovery Code (format EsT...) untuk membuka riwayat pesan terenkripsi.",
             preferredStyle: .alert
         )
         alert.addTextField { tf in
-            tf.placeholder = "EsT... atau passphrase"
+            tf.placeholder = "EsT... (Recovery Key)"
             tf.autocapitalizationType = .none
             tf.autocorrectionType = .no
         }
         alert.addAction(UIAlertAction(title: "Batal", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Gunakan Recovery Key", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "Pulihkan", style: .default) { [weak self] _ in
             guard let key = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return }
             self?.runBackupRestore(secret: key, isRecoveryKey: true)
-        })
-        alert.addAction(UIAlertAction(title: "Gunakan Passphrase", style: .default) { [weak self] _ in
-            guard let key = alert.textFields?.first?.text, !key.isEmpty else { return }
-            self?.runBackupRestore(secret: key, isRecoveryKey: false)
         })
         present(alert, animated: true)
     }
