@@ -408,7 +408,12 @@ final class ChatRoomViewController: UIViewController {
         for emoji in Self.quickReactions {
             let btn = UIButton(type: .system)
             btn.setTitle(emoji, for: .normal)
-            btn.titleLabel?.font = UIFont.systemFont(ofSize: 24)
+            // Gunakan AppleColorEmoji font untuk support emoji dengan fallback
+            if #available(iOS 13.0, *) {
+                btn.titleLabel?.font = UIFont(descriptor: UIFontDescriptor(name: "AppleColorEmoji", size: 24), size: 24) ?? UIFont.systemFont(ofSize: 24)
+            } else {
+                btn.titleLabel?.font = UIFont.systemFont(ofSize: 24)
+            }
             btn.accessibilityLabel = emoji
             btn.addTarget(self, action: #selector(handleFloatingEmojiTap(_:)), for: .touchUpInside)
             stack.addArrangedSubview(btn)

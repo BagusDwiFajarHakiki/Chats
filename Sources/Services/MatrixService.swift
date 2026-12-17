@@ -1316,11 +1316,18 @@ final class MatrixService {
 
         var sentState: MXEventSentState = MXEventSentStateSent
         if isOutgoing {
+            // Cek pending message dulu
+            let pending = room.outgoingMessages() ?? []
             if let eid = resolvedEventId,
-               let pending = (room.outgoingMessages() ?? []).first(where: { $0.eventId == eid }) {
-                sentState = pending.sentState
+               let pendingMsg = pending.first(where: { $0.eventId == eid }) {
+                sentState = pendingMsg.sentState
+            } else if !pending.isEmpty && resolvedSender == nil {
+                // Ada pending tapi belum di-resolve dari server
+                sentState = pending.last?.sentState ?? MXEventSentStateSent
             } else if summary.sentStatus == .sentFailed || summary.sentStatus == .sentFailedDueToUnknownDevices {
                 sentState = MXEventSentStateFailed
+            } else {
+                sentState = MXEventSentStateSent
             }
         }
 
@@ -1688,19 +1695,27 @@ final class MatrixService {
         }
 
         if let directUserId = room.summary?.directUserId {
+            // Cek cache pengguna dulu
             if let userAvatar = session?.user(withUserId: directUserId)?.avatarUrl, !userAvatar.isEmpty {
                 resolvedAvatarUrls[room.roomId] = userAvatar
                 downloadAvatar(from: userAvatar, roomId: room.roomId, completion: completion)
                 return
             }
-            if failedAvatarUsers.contains(directUserId) || inFlightAvatarRooms.contains(room.roomId) {
+            
+            if failedAvatarUsers.contains(directUserId) {
                 completion(nil)
                 return
             }
+            
+            if inFlightAvatarRooms.contains(room.roomId) {
+                // Sudah pending, jangan request lagi
+                return
+            }
+            
             if let restClient = restClient {
                 inFlightAvatarRooms.insert(room.roomId)
                 restClient.avatarUrl(forUser: directUserId) { [weak self] (response: MXResponse<URL>) in
-                    self?.inFlightAvatarRooms.remove(room.roomId)
+                    defer { self?.inFlightAvatarRooms.remove(room.roomId) }
                     if let urlStr = response.value?.absoluteString, !urlStr.isEmpty {
                         self?.resolvedAvatarUrls[room.roomId] = urlStr
                         self?.downloadAvatar(from: urlStr, roomId: room.roomId, completion: completion)
