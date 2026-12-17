@@ -21,6 +21,14 @@ final class VerificationViewController: UIViewController {
         return l
     }()
 
+    private let statusIconView: UIImageView = {
+        let iv = UIImageView()
+        iv.contentMode = .scaleAspectFit
+        iv.isHidden = true
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        return iv
+    }()
+
     private let emojiLabel: UILabel = {
         let l = UILabel()
         l.font = UIFont.systemFont(ofSize: 22)
@@ -92,9 +100,10 @@ final class VerificationViewController: UIViewController {
     }
 
     private func setupLayout() {
-        let stack = UIStackView(arrangedSubviews: [titleLabel, statusLabel, emojiLabel, confirmButton, cancelButton])
+        let stack = UIStackView(arrangedSubviews: [titleLabel, statusLabel, statusIconView, emojiLabel, confirmButton, cancelButton])
         stack.axis = .vertical
         stack.spacing = 16
+        stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
 
@@ -102,6 +111,7 @@ final class VerificationViewController: UIViewController {
             stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            statusIconView.heightAnchor.constraint(equalToConstant: 48),
             confirmButton.heightAnchor.constraint(equalToConstant: 46),
             cancelButton.heightAnchor.constraint(equalToConstant: 40)
         ])
@@ -113,10 +123,17 @@ final class VerificationViewController: UIViewController {
         guard let tx = MatrixService.shared.activeSASTransaction else {
             if let cancelMsg = MatrixService.shared.lastVerificationErrorMessage {
                 statusLabel.text = cancelMsg
-                emojiLabel.text = "❌"
+                emojiLabel.text = ""
+                emojiLabel.isHidden = true
+                let errColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
+                statusIconView.image = IconFactory.crossCircle(size: 46, color: errColor)
+                statusIconView.tintColor = errColor
+                statusIconView.isHidden = false
             } else {
                 statusLabel.text = "Menunggu respons dari aplikasi Beeper di HP utama / desktop..."
                 emojiLabel.text = ""
+                emojiLabel.isHidden = true
+                statusIconView.isHidden = true
             }
             confirmButton.isHidden = true
             return
@@ -128,22 +145,31 @@ final class VerificationViewController: UIViewController {
              MXSASTransactionStateWaitForPartnerKey:
             statusLabel.text = "Sedang bertukar kunci verifikasi dengan perangkat Beeper lain..."
             emojiLabel.text = ""
+            emojiLabel.isHidden = true
+            statusIconView.isHidden = true
             confirmButton.isHidden = true
 
         case MXSASTransactionStateShowSAS:
             statusLabel.text = "Cocokkan 7 emoji di bawah ini dengan yang muncul di Beeper HP utamamu:"
             let emojis = (tx.sasEmoji ?? []).map { "\($0.emoji) \($0.name)" }.joined(separator: "   ")
             emojiLabel.text = emojis.isEmpty ? (tx.sasDecimal ?? "") : emojis
+            emojiLabel.isHidden = false
+            statusIconView.isHidden = true
             confirmButton.isHidden = false
 
         case MXSASTransactionStateWaitForPartnerToConfirm:
             statusLabel.text = "Terkonfirmasi di sisi ini. Menunggu konfirmasi di perangkat Beeper utama..."
+            statusIconView.isHidden = true
             confirmButton.isHidden = true
 
         case MXSASTransactionStateVerified:
             didCompleteVerification = true
             statusLabel.text = "Perangkat berhasil diverifikasi! Pesan terenkripsi akan segera terbuka."
-            emojiLabel.text = "✅"
+            emojiLabel.text = ""
+            emojiLabel.isHidden = true
+            statusIconView.image = IconFactory.checkCircle(size: 46, color: Theme.waAccentGreen)
+            statusIconView.tintColor = Theme.waAccentGreen
+            statusIconView.isHidden = false
             confirmButton.isHidden = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.dismiss(animated: true) {
@@ -154,11 +180,17 @@ final class VerificationViewController: UIViewController {
         case MXSASTransactionStateCancelled, MXSASTransactionStateCancelledByMe, MXSASTransactionStateError:
             let detail = tx.reasonCancelCode?.humanReadable ?? MatrixService.shared.lastVerificationErrorMessage
             statusLabel.text = detail != nil ? "Verifikasi dibatalkan: \(detail!)" : "Verifikasi dibatalkan atau gagal. Silakan coba lagi."
-            emojiLabel.text = "❌"
+            emojiLabel.text = ""
+            emojiLabel.isHidden = true
+            let errColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
+            statusIconView.image = IconFactory.crossCircle(size: 46, color: errColor)
+            statusIconView.tintColor = errColor
+            statusIconView.isHidden = false
             confirmButton.isHidden = true
 
         default:
             statusLabel.text = "Memproses verifikasi..."
+            statusIconView.isHidden = true
             confirmButton.isHidden = true
         }
     }

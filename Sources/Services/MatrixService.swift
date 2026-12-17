@@ -50,8 +50,11 @@ final class MatrixService {
     private var lastReceiptCheckDates: [String: Date] = [:]
     private var resetSummaryAttempted = Set<String>()
     private var acceptedIncomingTxIds = Set<String>()
+    private var hasRestoredFullKeyBackupThisSession = false
     private var roomsUpdateWorkItem: DispatchWorkItem?
     private let openedViewOnceKey = "chats.openedViewOnceEventIds"
+    private let deletedEventIdsKey = "chats.locallyDeletedEventIds"
+    private var cachedDeletedEventIds: Set<String>?
 
     private(set) var isSyncingInitialData = false
     private(set) var lastSyncErrorMessage: String?
@@ -236,6 +239,7 @@ final class MatrixService {
             ChatPreferences.shared.syncPushRulesUpdated(session)
             prewarmRoomDisplayNames()
             restoreSavedKeyBackupIfNeeded()
+            restoreFullKeyBackupIfAvailable()
             decryptLatestRoomPreviewsIfNeeded()
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
             NotificationCenter.default.post(name: .matrixSessionStateChanged, object: nil)
@@ -302,6 +306,11 @@ final class MatrixService {
         activeVerificationRequest = nil
         lastVerificationErrorMessage = nil
         acceptedIncomingTxIds.removeAll()
+        hasRestoredFullKeyBackupThisSession = false
+        hasPreDecryptedRoomHistory = false
+        UserDefaults.standard.removeObject(forKey: openedViewOnceKey)
+        UserDefaults.standard.removeObject(forKey: deletedEventIdsKey)
+        cachedDeletedEventIds = nil
         NotificationCenter.default.post(name: .matrixDidLogout, object: nil)
     }
 
@@ -316,6 +325,7 @@ final class MatrixService {
         activeVerificationRequest = nil
         lastVerificationErrorMessage = nil
         acceptedIncomingTxIds.removeAll()
+        hasRestoredFullKeyBackupThisSession = false
         session?.close()
         session = nil
         restClient = nil
@@ -341,6 +351,7 @@ final class MatrixService {
 
         let syncObs = nc.addObserver(forName: NSNotification.Name.mxSessionDidSync, object: nil, queue: .main) { [weak self] _ in
             ChatPreferences.shared.syncFromServerAccountData(self?.session)
+            self?.restoreFullKeyBackupIfAvailable()
             self?.scheduleRoomsUpdatedNotification()
         }
 
@@ -491,9 +502,20 @@ final class MatrixService {
         if tx.state == MXSASTransactionStateVerified {
             refreshCrossSigningState()
             restoreSavedKeyBackupIfNeeded()
+            restoreFullKeyBackupIfAvailable(force: true)
+            // Secret sharing (SSSS / backup key) dari Beeper sering tiba 1-4 detik setelah SAS selesai
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.refreshCrossSigningState()
+                self?.restoreFullKeyBackupIfAvailable(force: true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                self?.refreshCrossSigningState()
+                self?.restoreFullKeyBackupIfAvailable(force: true)
+            }
             _ = session?.crypto?.backup?.forceRefresh(nil, failure: nil)
             cachedLastPreviews.removeAll()
             resetSummaryAttempted.removeAll()
+            previewDecryptAttempted.removeAll()
             NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
         }
@@ -652,6 +674,34 @@ final class MatrixService {
 
         // 2. Fallback langsung cek /room_keys/version di server (jika SSSS belum tersinkron atau tidak dipakai)
         restoreFromServerKeyBackup(crypto: crypto, secret: trimmedSecret, isRecoveryKey: isRecoveryKey, fallbackError: nil, completion: completion)
+    }
+
+    func restoreFullKeyBackupIfAvailable(force: Bool = false) {
+        guard let backup = session?.crypto?.backup,
+              backup.hasPrivateKeyInCryptoStore else {
+            return
+        }
+        if !force && hasRestoredFullKeyBackupThisSession {
+            return
+        }
+        hasRestoredFullKeyBackupThisSession = true
+        _ = backup.version(nil, success: { [weak self] version in
+            guard let version = version else { return }
+            _ = backup.restore(usingPrivateKeyKeyBackup: version, room: nil, session: nil, success: { _, imported in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.cachedLastPreviews.removeAll()
+                    self.resetSummaryAttempted.removeAll()
+                    self.previewDecryptAttempted.removeAll()
+                    self.decryptLatestRoomPreviewsIfNeeded()
+                    if imported > 0 {
+                        self.preDecryptRecentStoredMessages()
+                        NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                    }
+                    NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                }
+            }, failure: nil)
+        }, failure: nil)
     }
 
     private var hasAutoRestoredSavedKey = false
@@ -1081,21 +1131,28 @@ final class MatrixService {
         guard let session = session else { return }
         var toDecrypt: [MXEvent] = []
         var roomsToRefresh: [MXRoom] = []
+        var hasMorePending = false
 
         for room in session.rooms {
             guard let summary = room.summary else { continue }
             guard summary.membership == .join else { continue }
+            let lastText = summary.lastMessage?.text ?? ""
             let needsPreview = (summary.lastMessage == nil)
-                || ((summary.lastMessage?.text ?? "").isEmpty && (summary.lastMessage?.attributedText?.string ?? "").isEmpty)
+                || (summary.lastMessage?.isEncrypted == true)
+                || (lastText.isEmpty && (summary.lastMessage?.attributedText?.string ?? "").isEmpty)
             guard needsPreview else { continue }
 
             if let enumerator = room.enumeratorForStoredMessages {
                 var checked = 0
-                while checked < 5, let ev = enumerator.nextEvent {
+                while checked < 8, let ev = enumerator.nextEvent {
                     checked += 1
                     if ev.eventType == .roomEncrypted && !ev.isRedactedEvent() {
                         let key = ev.eventId ?? "\(room.roomId)_\(ev.originServerTs)"
                         if !previewDecryptAttempted.contains(key) {
+                            if toDecrypt.count >= 40 {
+                                hasMorePending = true
+                                break
+                            }
                             previewDecryptAttempted.insert(key)
                             toDecrypt.append(ev)
                             roomsToRefresh.append(room)
@@ -1106,9 +1163,7 @@ final class MatrixService {
                     }
                 }
             }
-            if toDecrypt.count >= 25 {
-                break
-            }
+            if hasMorePending { break }
         }
 
         guard !toDecrypt.isEmpty else { return }
@@ -1125,8 +1180,39 @@ final class MatrixService {
                     }
                 }
                 NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                if hasMorePending {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                        self?.decryptLatestRoomPreviewsIfNeeded()
+                    }
+                } else {
+                    self.preDecryptRecentStoredMessages()
+                }
             }
         }
+    }
+
+    private var hasPreDecryptedRoomHistory = false
+
+    func preDecryptRecentStoredMessages() {
+        guard !hasPreDecryptedRoomHistory, let session = session else { return }
+        hasPreDecryptedRoomHistory = true
+
+        var batch: [MXEvent] = []
+        let activeRooms = activeChatRooms()
+        for room in activeRooms.prefix(12) {
+            if let enumerator = room.enumeratorForStoredMessages {
+                var checked = 0
+                while checked < 25, let ev = enumerator.nextEvent {
+                    checked += 1
+                    if ev.eventType == .roomEncrypted && !ev.isRedactedEvent() && ev.decryptionError == nil {
+                        batch.append(ev)
+                    }
+                }
+            }
+            if batch.count >= 120 { break }
+        }
+        guard !batch.isEmpty else { return }
+        session.decryptEvents(batch, inTimeline: nil) { _ in }
     }
 
     func lastMessageInfo(for room: MXRoom) -> RoomLastMessageInfo {
@@ -1191,8 +1277,16 @@ final class MatrixService {
             }
         }
 
+        // Gabungkan baris baru menjadi spasi agar preview selalu memanjang rapi 1 baris hingga sisi kanan
+        let singleLinePreview = rawPreview
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
         return RoomLastMessageInfo(
-            preview: rawPreview,
+            preview: singleLinePreview,
             isOutgoing: isOutgoing,
             sentState: sentState,
             isReadByOther: isReadByOther
@@ -1336,7 +1430,7 @@ final class MatrixService {
 
     private func formatEventPreview(_ event: MXEvent) -> String {
         if event.type == kMXEventTypeStringSticker {
-            return "🎨 Stiker"
+            return "Stiker"
         }
         let content = event.content ?? [:]
         let msgType = content["msgtype"] as? String
@@ -1344,13 +1438,13 @@ final class MatrixService {
         let info = content["info"] as? [String: Any]
         let mime = (info?["mimetype"] as? String)?.lowercased() ?? ""
         if msgType == "m.image" && (mime == "image/gif" || body.lowercased().hasSuffix(".gif")) {
-            return "👾 GIF"
+            return "GIF"
         }
         switch msgType {
-        case "m.image": return "📷 Foto"
-        case "m.audio": return "🎤 Pesan suara"
-        case "m.video": return "🎬 Video"
-        case "m.file": return "📎 \(body.isEmpty ? "Berkas" : body)"
+        case "m.image": return "Foto"
+        case "m.audio": return "Pesan suara"
+        case "m.video": return "Video"
+        case "m.file": return body.isEmpty ? "Berkas" : "Berkas: \(body)"
         default: return body.isEmpty ? "Pesan" : stripReplyFallback(from: body)
         }
     }
@@ -1558,33 +1652,21 @@ final class MatrixService {
             return
         }
         let diskPath: String? = MXMediaManager.cachePath(forMatrixContentURI: mxcUrl, andType: "image/jpeg", inFolder: "ChatsAvatars")
-        if let path = diskPath, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let image = MatrixService.downsampledAvatar(atPath: path, maxPixelSize: 110) ?? UIImage(contentsOfFile: path)
-                DispatchQueue.main.async {
-                    if let image = image {
-                        self.storeAvatarInCache(image, key: cacheKey)
-                    }
-                    completion(image)
-                }
-            }
+        if let path = diskPath, !path.isEmpty, FileManager.default.fileExists(atPath: path),
+           let image = MatrixService.downsampledAvatar(atPath: path, maxPixelSize: 110) ?? UIImage(contentsOfFile: path) {
+            self.storeAvatarInCache(image, key: cacheKey)
+            DispatchQueue.main.async { completion(image) }
             return
         }
-        guard let mediaManager = session?.mediaManager else {
-            completion(nil)
-            return
-        }
-        mediaManager.downloadMedia(
-            fromMatrixContentURI: mxcUrl,
-            withType: "image/jpeg",
-            inFolder: "ChatsAvatars",
-            success: { [weak self] path in
-                guard let path = path else {
+
+        let fallbackAuthAvatar: () -> Void = { [weak self] in
+            self?.downloadAuthenticatedMedia(mxcUrl: mxcUrl, encryptedFileDict: nil) { localURL in
+                guard let localURL = localURL else {
                     DispatchQueue.main.async { completion(nil) }
                     return
                 }
                 DispatchQueue.global(qos: .utility).async {
-                    let image = MatrixService.downsampledAvatar(atPath: path, maxPixelSize: 110) ?? UIImage(contentsOfFile: path)
+                    let image = MatrixService.downsampledAvatar(atPath: localURL.path, maxPixelSize: 110) ?? UIImage(contentsOfFile: localURL.path)
                     DispatchQueue.main.async {
                         if let image = image {
                             self?.storeAvatarInCache(image, key: cacheKey)
@@ -1592,9 +1674,30 @@ final class MatrixService {
                         completion(image)
                     }
                 }
+            }
+        }
+
+        guard let mediaManager = session?.mediaManager else {
+            fallbackAuthAvatar()
+            return
+        }
+        mediaManager.downloadMedia(
+            fromMatrixContentURI: mxcUrl,
+            withType: "image/jpeg",
+            inFolder: "ChatsAvatars",
+            success: { [weak self] path in
+                if let path = path,
+                   let image = MatrixService.downsampledAvatar(atPath: path, maxPixelSize: 110) ?? UIImage(contentsOfFile: path) {
+                    DispatchQueue.main.async {
+                        self?.storeAvatarInCache(image, key: cacheKey)
+                        completion(image)
+                    }
+                } else {
+                    fallbackAuthAvatar()
+                }
             },
             failure: { _ in
-                DispatchQueue.main.async { completion(nil) }
+                fallbackAuthAvatar()
             }
         )
     }
@@ -1643,6 +1746,22 @@ final class MatrixService {
         }
     }
 
+    private func decodeImageData(at fileURL: URL) -> UIImage? {
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
+            return nil
+        }
+        if let anim = SDAnimatedImage(data: data), anim.size.width > 0 {
+            return anim
+        }
+        if let sdImg = UIImage.sd_image(with: data), sdImg.size.width > 0 {
+            return sdImg
+        }
+        if let img = UIImage(data: data), img.size.width > 0 {
+            return img
+        }
+        return nil
+    }
+
     func loadImage(for event: MXEvent, completion: @escaping (UIImage?) -> Void) {
         let cacheKey = (event.eventId ?? UUID().uuidString) as NSString
         if let cached = imageCache.object(forKey: cacheKey) {
@@ -1651,32 +1770,79 @@ final class MatrixService {
         }
 
         loadMediaFile(for: event) { [weak self] fileURL in
-            guard let fileURL = fileURL else {
-                completion(nil)
+            if let fileURL = fileURL {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if let decoded = self?.decodeImageData(at: fileURL) {
+                        DispatchQueue.main.async {
+                            self?.imageCache.setObject(decoded, forKey: cacheKey)
+                            completion(decoded)
+                        }
+                        return
+                    }
+                    // File cache/SDK gagal didekode (mis. error 401/404 JSON tersimpan); bersihkan cache & unduh ulang via Authenticated Media
+                    self?.mediaURLCache.removeObject(forKey: cacheKey)
+                    self?.downloadMediaDirectlyBypassingSDK(for: event) { directURL in
+                        guard let directURL = directURL else {
+                            DispatchQueue.main.async { completion(nil) }
+                            return
+                        }
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let decoded = self?.decodeImageData(at: directURL)
+                            DispatchQueue.main.async {
+                                if let decoded = decoded {
+                                    self?.imageCache.setObject(decoded, forKey: cacheKey)
+                                }
+                                completion(decoded)
+                            }
+                        }
+                    }
+                }
                 return
             }
-            DispatchQueue.global(qos: .userInitiated).async {
-                var decoded: UIImage?
-                if let data = try? Data(contentsOf: fileURL) {
-                    // SDAnimatedImage mendukung WebP statis/animasi (stiker) dan GIF animasi di iOS 12
-                    decoded = SDAnimatedImage(data: data) ?? UIImage.sd_image(with: data) ?? UIImage(data: data)
+            DispatchQueue.main.async { completion(nil) }
+        }
+    }
+
+    private func downloadMediaDirectlyBypassingSDK(for event: MXEvent, completion: @escaping (URL?) -> Void) {
+        let content = event.content ?? [:]
+        let infoDict = content["info"] as? [String: Any]
+        if let fileDict = content["file"] as? [AnyHashable: Any],
+           let mxc = fileDict["url"] as? String, mxc.hasPrefix("mxc://") {
+            downloadAuthenticatedMedia(mxcUrl: mxc, encryptedFileDict: fileDict) { [weak self] url in
+                if let url = url {
+                    completion(url)
+                } else if let thumbFile = infoDict?["thumbnail_file"] as? [AnyHashable: Any],
+                          let thumbMxc = thumbFile["url"] as? String, thumbMxc.hasPrefix("mxc://") {
+                    self?.downloadAuthenticatedMedia(mxcUrl: thumbMxc, encryptedFileDict: thumbFile, completion: completion)
+                } else if let thumbMxc = infoDict?["thumbnail_url"] as? String, thumbMxc.hasPrefix("mxc://") {
+                    self?.downloadAuthenticatedMedia(mxcUrl: thumbMxc, encryptedFileDict: nil, completion: completion)
                 } else {
-                    decoded = UIImage(contentsOfFile: fileURL.path)
-                }
-                DispatchQueue.main.async {
-                    if let decoded = decoded {
-                        self?.imageCache.setObject(decoded, forKey: cacheKey)
-                    }
-                    completion(decoded)
+                    completion(nil)
                 }
             }
+            return
         }
+        if let mxc = content["url"] as? String, mxc.hasPrefix("mxc://") {
+            downloadAuthenticatedMedia(mxcUrl: mxc, encryptedFileDict: nil) { [weak self] url in
+                if let url = url {
+                    completion(url)
+                } else if let thumbMxc = infoDict?["thumbnail_url"] as? String, thumbMxc.hasPrefix("mxc://") {
+                    self?.downloadAuthenticatedMedia(mxcUrl: thumbMxc, encryptedFileDict: nil, completion: completion)
+                } else {
+                    completion(nil)
+                }
+            }
+            return
+        }
+        completion(nil)
     }
 
     func loadMediaFile(for event: MXEvent, preferredExtension: String? = nil, completion: @escaping (URL?) -> Void) {
         let cacheKey = (event.eventId ?? UUID().uuidString) as NSString
         if let cachedURL = mediaURLCache.object(forKey: cacheKey),
-           FileManager.default.fileExists(atPath: cachedURL.path ?? "") {
+           let path = cachedURL.path,
+           FileManager.default.fileExists(atPath: path),
+           ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0) > 0 {
             completion(cachedURL as URL)
             return
         }
@@ -1694,6 +1860,11 @@ final class MatrixService {
         let mimeType = (infoDict?["mimetype"] as? String) ?? fallbackMime
 
         let finishWithPath: (String) -> Void = { [weak self] rawPath in
+            let size = (try? FileManager.default.attributesOfItem(atPath: rawPath)[.size] as? Int64) ?? 0
+            guard size > 0 else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
             var finalURL = URL(fileURLWithPath: rawPath)
             if let ext = preferredExtension, finalURL.pathExtension.lowercased() != ext.lowercased() {
                 let targetURL = finalURL.deletingPathExtension().appendingPathExtension(ext)
@@ -1735,34 +1906,20 @@ final class MatrixService {
             DispatchQueue.main.async { completion(nil) }
         }
 
-        if let fileDict = content["file"] as? [AnyHashable: Any],
-           let encryptedFile = MXEncryptedContentFile(fromJSON: fileDict) {
-            mediaManager.downloadEncryptedMedia(
-                fromMatrixContentFile: encryptedFile,
-                mimeType: mimeType,
-                inFolder: folder,
-                success: { path in
-                    if let path = path {
-                        finishWithPath(path)
-                    } else {
-                        tryThumbnailFallback()
-                    }
-                },
-                failure: { [weak self] _ in
-                    // Fallback ke endpoint Authenticated Media MSC3916 (/_matrix/client/v1/media/download) + dekripsi AES-CTR
-                    if let mxcUrl = (fileDict["url"] as? String) ?? encryptedFile.url, mxcUrl.hasPrefix("mxc://") {
-                        self?.downloadAuthenticatedMedia(mxcUrl: mxcUrl, encryptedFileDict: fileDict) { localURL in
-                            if let localURL = localURL {
-                                finishWithPath(localURL.path)
-                            } else {
-                                tryThumbnailFallback()
-                            }
-                        }
+        if let fileDict = content["file"] as? [AnyHashable: Any] {
+            // MatrixSDK.downloadEncryptedMedia tidak mendekripsi payload & rentan gagal pada endpoint Authenticated Media,
+            // sehingga unduh langsung via Authenticated Media lalu dekripsi AES-256-CTR.
+            if let mxcUrl = fileDict["url"] as? String, mxcUrl.hasPrefix("mxc://") {
+                downloadAuthenticatedMedia(mxcUrl: mxcUrl, encryptedFileDict: fileDict) { localURL in
+                    if let localURL = localURL {
+                        finishWithPath(localURL.path)
                     } else {
                         tryThumbnailFallback()
                     }
                 }
-            )
+            } else {
+                tryThumbnailFallback()
+            }
             return
         }
 
@@ -1783,27 +1940,29 @@ final class MatrixService {
                 return
             }
 
-            mediaManager.downloadMedia(
-                fromMatrixContentURI: mxcUrl,
-                withType: mimeType,
-                inFolder: folder,
-                success: { path in
-                    if let path = path {
-                        finishWithPath(path)
-                    } else {
-                        tryThumbnailFallback()
-                    }
-                },
-                failure: { [weak self] _ in
-                    self?.downloadAuthenticatedMedia(mxcUrl: mxcUrl, encryptedFileDict: nil) { localURL in
-                        if let localURL = localURL {
-                            finishWithPath(localURL.path)
-                        } else {
+            // Prioritaskan Authenticated Media (MSC3916) karena MXMediaLoader lawas tidak mengirim Bearer token / cek 401
+            downloadAuthenticatedMedia(mxcUrl: mxcUrl, encryptedFileDict: nil) { localURL in
+                if let localURL = localURL {
+                    finishWithPath(localURL.path)
+                } else {
+                    mediaManager.downloadMedia(
+                        fromMatrixContentURI: mxcUrl,
+                        withType: mimeType,
+                        inFolder: folder,
+                        success: { path in
+                            if let path = path,
+                               ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0) > 0 {
+                                finishWithPath(path)
+                            } else {
+                                tryThumbnailFallback()
+                            }
+                        },
+                        failure: { _ in
                             tryThumbnailFallback()
                         }
-                    }
+                    )
                 }
-            )
+            }
             return
         }
 
@@ -1831,13 +1990,23 @@ final class MatrixService {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let encServer = serverName.addingPercentEncoding(withAllowedCharacters: allowed) ?? serverName
-        let encMedia = mediaId.addingPercentEncoding(withAllowedCharacters: allowed) ?? mediaId
+        let encMedia = mediaId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? mediaId
         let base = normalizeHomeServerURL(homeServer)
+        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let prefix = encryptedFileDict != nil ? "auth_dec_" : "auth_raw_"
+        let safeId = "\(encServer)_\(mediaId)".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        let outURL = cacheDir.appendingPathComponent("\(prefix)\(safeId).bin")
+        if FileManager.default.fileExists(atPath: outURL.path),
+           ((try? FileManager.default.attributesOfItem(atPath: outURL.path)[.size] as? Int64) ?? 0) > 0 {
+            completion(outURL)
+            return
+        }
 
         let candidateURLs = [
-            "\(base)/_matrix/client/v1/media/download/\(encServer)/\(encMedia)",
-            "\(base)/_matrix/media/v3/download/\(encServer)/\(encMedia)",
-            "\(base)/_matrix/media/r0/download/\(encServer)/\(encMedia)"
+            "\(base)/_matrix/client/v1/media/download/\(encServer)/\(encMedia)?allow_redirect=true",
+            "\(base)/_matrix/media/v3/download/\(encServer)/\(encMedia)?allow_remote=true",
+            "\(base)/_matrix/media/r0/download/\(encServer)/\(encMedia)?allow_remote=true"
         ]
 
         func attempt(index: Int) {
@@ -1867,10 +2036,6 @@ final class MatrixService {
                     finalData = rawData
                 }
 
-                let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                    ?? FileManager.default.temporaryDirectory
-                let fileName = "auth_media_\(mediaId.replacingOccurrences(of: "/", with: "_")).bin"
-                let outURL = cacheDir.appendingPathComponent(fileName)
                 do {
                     try finalData.write(to: outURL, options: .atomic)
                     completion(outURL)
@@ -1883,12 +2048,10 @@ final class MatrixService {
         attempt(index: 0)
     }
 
-    private func decodeUnpaddedBase64(_ string: String, urlSafe: Bool = false) -> Data? {
+    private func decodeUnpaddedBase64(_ string: String) -> Data? {
         var b64 = string
-        if urlSafe {
-            b64 = b64.replacingOccurrences(of: "-", with: "+")
-                     .replacingOccurrences(of: "_", with: "/")
-        }
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
         let rem = b64.count % 4
         if rem != 0 {
             b64 += String(repeating: "=", count: 4 - rem)
@@ -1900,8 +2063,8 @@ final class MatrixService {
         guard let keyObj = fileDict["key"] as? [AnyHashable: Any],
               let kStr = keyObj["k"] as? String,
               let ivStr = fileDict["iv"] as? String,
-              let keyData = decodeUnpaddedBase64(kStr, urlSafe: true),
-              let ivData = decodeUnpaddedBase64(ivStr, urlSafe: false),
+              let keyData = decodeUnpaddedBase64(kStr),
+              let ivData = decodeUnpaddedBase64(ivStr),
               keyData.count == kCCKeySizeAES256,
               ivData.count == kCCBlockSizeAES128 else {
             return nil
@@ -1909,7 +2072,7 @@ final class MatrixService {
 
         if let hashes = fileDict["hashes"] as? [AnyHashable: Any],
            let expectedSha = hashes["sha256"] as? String,
-           let expectedData = decodeUnpaddedBase64(expectedSha, urlSafe: false) {
+           let expectedData = decodeUnpaddedBase64(expectedSha) {
             var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
             data.withUnsafeBytes { ptr in
                 _ = CC_SHA256(ptr.baseAddress, CC_LONG(data.count), &digest)
@@ -2046,7 +2209,24 @@ final class MatrixService {
         perform(apiVersion: "v3", allowFallback: true)
     }
 
-    // MARK: - View-Once Helpers
+    // MARK: - View-Once & Deleted Events Helpers
+
+    func isEventLocallyDeleted(_ eventId: String?) -> Bool {
+        guard let eventId = eventId, !eventId.isEmpty else { return false }
+        if cachedDeletedEventIds == nil {
+            cachedDeletedEventIds = Set(UserDefaults.standard.stringArray(forKey: deletedEventIdsKey) ?? [])
+        }
+        return cachedDeletedEventIds?.contains(eventId) ?? false
+    }
+
+    func markEventLocallyDeleted(_ eventId: String?) {
+        guard let eventId = eventId, !eventId.isEmpty else { return }
+        var current = cachedDeletedEventIds ?? Set(UserDefaults.standard.stringArray(forKey: deletedEventIdsKey) ?? [])
+        if current.insert(eventId).inserted {
+            cachedDeletedEventIds = current
+            UserDefaults.standard.set(Array(current), forKey: deletedEventIdsKey)
+        }
+    }
 
     func isViewOnceEvent(_ event: MXEvent) -> Bool {
         let content = event.content ?? [:]

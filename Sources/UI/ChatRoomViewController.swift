@@ -140,7 +140,8 @@ final class ChatRoomViewController: UIViewController {
         composerPillView.backgroundColor = Theme.cardBackground
         contextBarView.backgroundColor = Theme.cardBackground.withAlphaComponent(0.96)
         contextLabel.textColor = Theme.primaryText
-        contextCloseButton.setTitleColor(Theme.secondaryText, for: .normal)
+        contextCloseButton.setImage(IconFactory.close(size: 14, color: Theme.secondaryText), for: .normal)
+        contextCloseButton.tintColor = Theme.secondaryText
         recordingBarView.backgroundColor = Theme.recordingBarBackground
         recordingCancelButton.setTitleColor(Theme.secondaryText, for: .normal)
         reactionBar.backgroundColor = Theme.cardBackground
@@ -262,7 +263,7 @@ final class ChatRoomViewController: UIViewController {
         navigationItem.leftItemsSupplementBackButton = false
         navigationItem.titleView = nil
         navigationItem.leftBarButtonItem = UIBarButtonItem(
-            title: "✕",
+            image: IconFactory.close(size: 18, color: .white),
             style: .plain,
             target: self,
             action: #selector(exitContextualActionMode)
@@ -519,9 +520,8 @@ final class ChatRoomViewController: UIViewController {
         contextLabel.numberOfLines = 2
         contextLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        contextCloseButton.setTitle("✕", for: .normal)
-        contextCloseButton.setTitleColor(Theme.secondaryText, for: .normal)
-        contextCloseButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 16)
+        contextCloseButton.setImage(IconFactory.close(size: 14, color: Theme.secondaryText), for: .normal)
+        contextCloseButton.tintColor = Theme.secondaryText
         contextCloseButton.addTarget(self, action: #selector(clearContextTarget), for: .touchUpInside)
         contextCloseButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -577,6 +577,13 @@ final class ChatRoomViewController: UIViewController {
         textView.backgroundColor = .clear
         textView.textContainerInset = UIEdgeInsets(top: 9, left: 4, bottom: 9, right: 6)
         textView.isScrollEnabled = false
+        textView.autocorrectionType = .no
+        textView.spellCheckingType = .no
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.smartInsertDeleteType = .no
+        textView.inputAssistantItem.leadingBarButtonGroups = []
+        textView.inputAssistantItem.trailingBarButtonGroups = []
         textView.delegate = self
         textView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -826,11 +833,10 @@ final class ChatRoomViewController: UIViewController {
             rebuildEventsIndex()
             tableView.reloadData()
             applyInitialScrollPosition()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            prewarmLinkPreviews(for: Array(events.suffix(12)))
+            DispatchQueue.main.async { [weak self] in
                 self?.retryDecryptingCurrentEvents()
             }
-        } else {
-            revealTableViewSmoothly()
         }
 
         room.liveTimeline { [weak self] timeline in
@@ -847,7 +853,14 @@ final class ChatRoomViewController: UIViewController {
             }
 
             let needMoreForReadMarker = self.initialUnreadCount > 0 && self.initialUnreadCount >= self.events.count
-            self.paginateBackwards(count: 35, scrollToBottomOnFinish: self.events.isEmpty || needMoreForReadMarker, isInitialPagination: true)
+            if self.events.count < 16 || needMoreForReadMarker {
+                self.paginateBackwards(count: 35, scrollToBottomOnFinish: self.events.isEmpty || needMoreForReadMarker, isInitialPagination: true)
+            } else {
+                let canMore = timeline.canPaginate(.backwards)
+                self.loadOlderButton.setTitle(canMore ? "Muat pesan sebelumnya" : "Awal obrolan", for: .normal)
+                self.loadOlderButton.isEnabled = canMore
+                self.refreshReadReceipts()
+            }
         }
     }
 
@@ -916,13 +929,9 @@ final class ChatRoomViewController: UIViewController {
         }
 
         if event.eventType == .roomRedaction {
-            if let redactedId = event.redacts, let idx = events.firstIndex(where: { $0.eventId == redactedId }) {
-                events[idx].redactedBecause = event.jsonDictionary()
-                if idx < tableView.numberOfRows(inSection: 0) {
-                    tableView.reloadRows(at: [IndexPath(row: idx, section: 0)], with: .fade)
-                } else {
-                    tableView.reloadData()
-                }
+            if let redactedId = event.redacts {
+                MatrixService.shared.markEventLocallyDeleted(redactedId)
+                removeEventFromTimeline(withId: redactedId, animated: !isPaginating)
             }
             return
         }
@@ -933,6 +942,11 @@ final class ChatRoomViewController: UIViewController {
         }
 
         guard isDisplayableMessage(event) else { return }
+
+        if let body = event.content?["body"] as? String,
+           let url = LinkPreviewService.shared.firstURL(in: body) {
+            LinkPreviewService.shared.fetchMetadata(for: url) { _ in }
+        }
 
         let incomingTxId = event.unsignedData?.transactionId
         if let existingIdx = events.firstIndex(where: {
@@ -945,10 +959,12 @@ final class ChatRoomViewController: UIViewController {
                 eventIds.insert(id)
                 eventsById[id] = event
             }
-            if existingIdx < tableView.numberOfRows(inSection: 0) {
-                tableView.reloadRows(at: [IndexPath(row: existingIdx, section: 0)], with: .none)
-            } else {
-                tableView.reloadData()
+            if !isPaginating {
+                if existingIdx < tableView.numberOfRows(inSection: 0) {
+                    tableView.reloadRows(at: [IndexPath(row: existingIdx, section: 0)], with: .none)
+                } else {
+                    tableView.reloadData()
+                }
             }
             return
         }
@@ -962,16 +978,20 @@ final class ChatRoomViewController: UIViewController {
         let lastTs = events.last?.originServerTs ?? 0
         if direction == .backwards {
             events.insert(event, at: 0)
-            events.sort { $0.originServerTs < $1.originServerTs }
-            tableView.reloadData()
+            if !isPaginating {
+                events.sort { $0.originServerTs < $1.originServerTs }
+                tableView.reloadData()
+            }
         } else {
             events.append(event)
             room.markAllAsRead()
-            if event.originServerTs >= lastTs && tableView.window != nil && tableView.numberOfRows(inSection: 0) == prevCount {
-                tableView.insertRows(at: [IndexPath(row: events.count - 1, section: 0)], with: .bottom)
-            } else {
-                events.sort { $0.originServerTs < $1.originServerTs }
-                tableView.reloadData()
+            if !isPaginating {
+                if event.originServerTs >= lastTs && tableView.window != nil && tableView.numberOfRows(inSection: 0) == prevCount {
+                    tableView.insertRows(at: [IndexPath(row: events.count - 1, section: 0)], with: .bottom)
+                } else {
+                    events.sort { $0.originServerTs < $1.originServerTs }
+                    tableView.reloadData()
+                }
             }
         }
 
@@ -982,10 +1002,37 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func isDisplayableMessage(_ event: MXEvent) -> Bool {
+        if event.isRedactedEvent() || MatrixService.shared.isEventLocallyDeleted(event.eventId) {
+            return false
+        }
         // Terima roomMessage, m.sticker, maupun roomEncrypted (termasuk yang masih menunggu dekripsi)
         return event.eventType == .roomMessage
             || event.eventType == .roomEncrypted
             || event.type == kMXEventTypeStringSticker
+    }
+
+    private func removeEventFromTimeline(withId eventId: String, animated: Bool) {
+        eventsById.removeValue(forKey: eventId)
+        eventIds.remove(eventId)
+        guard let idx = events.firstIndex(where: { $0.eventId == eventId }) else { return }
+        events.remove(at: idx)
+        guard !isPaginating else { return }
+        if idx < tableView.numberOfRows(inSection: 0) {
+            tableView.deleteRows(at: [IndexPath(row: idx, section: 0)], with: animated ? .fade : .none)
+        } else {
+            tableView.reloadData()
+        }
+    }
+
+    private func prewarmLinkPreviews(for targetEvents: [MXEvent]) {
+        var count = 0
+        for ev in targetEvents.reversed() {
+            guard let body = ev.content?["body"] as? String,
+                  let url = LinkPreviewService.shared.firstURL(in: body) else { continue }
+            LinkPreviewService.shared.fetchMetadata(for: url) { _ in }
+            count += 1
+            if count >= 8 { break }
+        }
     }
 
     @objc private func handleLoadOlder() {
@@ -1014,9 +1061,12 @@ final class ChatRoomViewController: UIViewController {
                 let canMore = timeline.canPaginate(.backwards)
                 self.loadOlderButton.setTitle(canMore ? "Muat pesan sebelumnya" : "Awal obrolan", for: .normal)
                 self.loadOlderButton.isEnabled = canMore
+                self.events.sort { $0.originServerTs < $1.originServerTs }
+                self.rebuildEventsIndex()
                 self.tableView.reloadData()
                 self.refreshReadReceipts()
                 self.retryDecryptingCurrentEvents()
+                self.prewarmLinkPreviews(for: Array(self.events.suffix(10)))
                 if isInitialPagination {
                     self.applyInitialScrollPosition()
                 } else if scrollToBottomOnFinish {
@@ -1040,10 +1090,17 @@ final class ChatRoomViewController: UIViewController {
             return
         }
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         tableView.layoutIfNeeded()
 
         if initialUnreadCount <= 0 {
-            scrollToBottom(animated: false)
+            let lastRow = events.count - 1
+            if tableView.numberOfRows(inSection: 0) > lastRow {
+                tableView.scrollToRow(at: IndexPath(row: lastRow, section: 0), at: .bottom, animated: false)
+                tableView.layoutIfNeeded()
+                tableView.scrollToRow(at: IndexPath(row: lastRow, section: 0), at: .bottom, animated: false)
+            }
         } else {
             var targetIdx: Int?
             if let markerId = initialReadMarkerEventId {
@@ -1055,6 +1112,7 @@ final class ChatRoomViewController: UIViewController {
             tableView.layoutIfNeeded()
             tableView.setContentOffset(CGPoint(x: 0, y: clampedContentOffsetY(tableView.contentOffset.y)), animated: false)
         }
+        CATransaction.commit()
 
         hasAppliedInitialScroll = true
         revealTableViewSmoothly()
@@ -1618,19 +1676,14 @@ final class ChatRoomViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "Batal", style: .cancel))
         alert.addAction(UIAlertAction(title: "Hapus", style: .destructive) { [weak self] _ in
             guard let self = self else { return }
-            if event.sentState != MXEventSentStateSent || event.isLocalEvent() {
-                self.room.cancelSendingOperation(eventId)
-                self.room.removePendingLocalEcho(eventId)
-                if let idx = self.events.firstIndex(where: { $0.eventId == eventId || $0 === event }) {
-                    self.events.remove(at: idx)
-                    self.eventIds.remove(eventId)
-                    self.eventsById.removeValue(forKey: eventId)
-                    if idx < self.tableView.numberOfRows(inSection: 0) {
-                        self.tableView.deleteRows(at: [IndexPath(row: idx, section: 0)], with: .fade)
-                    } else {
-                        self.tableView.reloadData()
-                    }
+            if event.isRedactedEvent() || event.sentState != MXEventSentStateSent || event.isLocalEvent() {
+                if event.sentState != MXEventSentStateSent || event.isLocalEvent() {
+                    self.room.cancelSendingOperation(eventId)
+                    self.room.removePendingLocalEcho(eventId)
                 }
+                MatrixService.shared.markEventLocallyDeleted(eventId)
+                self.removeEventFromTimeline(withId: eventId, animated: true)
+                NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                 return
             }
 
@@ -1638,21 +1691,18 @@ final class ChatRoomViewController: UIViewController {
                 guard let self = self else { return }
                 switch result {
                 case .success:
-                    let redactionMarker: [String: Any] = [
-                        "sender": MatrixService.shared.session?.myUserId ?? ""
-                    ]
-                    self.eventsById[eventId]?.redactedBecause = redactionMarker
-                    if let idx = self.events.firstIndex(where: { $0.eventId == eventId }) {
-                        self.events[idx].redactedBecause = redactionMarker
-                        if idx < self.tableView.numberOfRows(inSection: 0) {
-                            self.tableView.reloadRows(at: [IndexPath(row: idx, section: 0)], with: .fade)
-                        } else {
-                            self.tableView.reloadData()
-                        }
-                    }
+                    MatrixService.shared.markEventLocallyDeleted(eventId)
+                    self.removeEventFromTimeline(withId: eventId, animated: true)
                     NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                 case .failure(let error):
-                    self.showAlert(title: "Gagal Hapus", message: error.localizedDescription)
+                    let nsErr = error as NSError
+                    if nsErr.code == 404 {
+                        MatrixService.shared.markEventLocallyDeleted(eventId)
+                        self.removeEventFromTimeline(withId: eventId, animated: true)
+                        NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                    } else {
+                        self.showAlert(title: "Gagal Hapus", message: error.localizedDescription)
+                    }
                 }
             }
         })
@@ -1826,8 +1876,14 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
                     self?.setReplyTarget(event)
                 },
                 onLongPressSelect: { [weak self] in
-                    guard !event.isRedactedEvent() else { return }
                     self?.enterContextualActionMode(for: event, at: indexPath)
+                },
+                onLayoutNeedsUpdate: { [weak self] in
+                    guard let self = self, !self.isPaginating else { return }
+                    UIView.performWithoutAnimation {
+                        self.tableView.beginUpdates()
+                        self.tableView.endUpdates()
+                    }
                 }
             )
         )
@@ -1895,16 +1951,16 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
 
     private func quotedPreviewText(for event: MXEvent) -> String {
         if event.type == kMXEventTypeStringSticker {
-            return "🎨 Stiker"
+            return "Stiker"
         }
         let content = event.content ?? [:]
         let msgType = content["msgtype"] as? String
         let body = (content["body"] as? String) ?? ""
         switch msgType {
-        case "m.image": return "📷 Foto"
-        case "m.video": return "🎬 Video"
-        case "m.audio": return "🎤 Pesan suara"
-        case "m.file": return "📎 \(body.isEmpty ? "Berkas" : body)"
+        case "m.image": return "Foto"
+        case "m.video": return "Video"
+        case "m.audio": return "Pesan suara"
+        case "m.file": return body.isEmpty ? "Berkas" : "Berkas: \(body)"
         default:
             let stripped = ChatRoomMessageHelper.stripReplyFallback(from: body)
             return stripped.isEmpty ? "Pesan" : stripped
@@ -2093,6 +2149,7 @@ private struct MessageBubbleCallbacks {
     let onReactionTap: (String) -> Void
     let onSwipeRightReply: () -> Void
     let onLongPressSelect: () -> Void
+    let onLayoutNeedsUpdate: () -> Void
 }
 
 private final class MessageBubbleCell: UITableViewCell {
@@ -2130,6 +2187,8 @@ private final class MessageBubbleCell: UITableViewCell {
     private let mediaActionButton = UIButton(type: .system)
     private var mediaButtonHeightConstraint: NSLayoutConstraint?
 
+    private let textRowStack = UIStackView()
+    private let noticeIconView = UIImageView()
     private let messageLabel = UILabel()
 
     private let linkPreviewCard = UIView()
@@ -2370,21 +2429,40 @@ private final class MessageBubbleCell: UITableViewCell {
 
         mediaActionButton.backgroundColor = UIColor(red: 240/255, green: 244/255, blue: 242/255, alpha: 1)
         mediaActionButton.setTitleColor(Theme.waTealGreen, for: .normal)
+        mediaActionButton.tintColor = Theme.waTealGreen
         mediaActionButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 13.5)
         mediaActionButton.layer.cornerRadius = 8
         mediaActionButton.contentHorizontalAlignment = .left
-        mediaActionButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        mediaActionButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 12)
+        mediaActionButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: -6)
         mediaActionButton.addTarget(self, action: #selector(handleMediaButtonTap), for: .touchUpInside)
         mediaActionButton.setContentCompressionResistancePriority(UILayoutPriority(900), for: .horizontal)
         let mediaBtnHeight = mediaActionButton.heightAnchor.constraint(equalToConstant: 36)
         mediaButtonHeightConstraint = mediaBtnHeight
 
+        noticeIconView.contentMode = .scaleAspectFit
+        noticeIconView.isHidden = true
+        noticeIconView.setContentHuggingPriority(.required, for: .horizontal)
+        noticeIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        noticeIconView.translatesAutoresizingMaskIntoConstraints = false
+        noticeIconView.widthAnchor.constraint(equalToConstant: 15).isActive = true
+        noticeIconView.heightAnchor.constraint(equalToConstant: 15).isActive = true
+
         messageLabel.textColor = Theme.primaryText
         messageLabel.numberOfLines = 0
+        messageLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleMessageLabelTap)))
         messageLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         messageLabel.setContentCompressionResistancePriority(UILayoutPriority(751), for: .horizontal)
         messageLabel.setContentHuggingPriority(.required, for: .vertical)
         messageLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+
+        textRowStack.axis = .horizontal
+        textRowStack.spacing = 6
+        textRowStack.alignment = .top
+        textRowStack.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        textRowStack.setContentCompressionResistancePriority(UILayoutPriority(751), for: .horizontal)
+        textRowStack.addArrangedSubview(noticeIconView)
+        textRowStack.addArrangedSubview(messageLabel)
 
         linkPreviewCard.backgroundColor = UIColor(white: 0.95, alpha: 0.9)
         linkPreviewCard.layer.cornerRadius = 8
@@ -2463,7 +2541,7 @@ private final class MessageBubbleCell: UITableViewCell {
         bubbleStack.addArrangedSubview(messageImageView)
         bubbleStack.addArrangedSubview(loopingGifView)
         bubbleStack.addArrangedSubview(mediaActionButton)
-        bubbleStack.addArrangedSubview(messageLabel)
+        bubbleStack.addArrangedSubview(textRowStack)
         bubbleStack.addArrangedSubview(linkPreviewCard)
         bubbleStack.addArrangedSubview(metaStack)
         bubbleView.addSubview(bubbleStack)
@@ -2623,7 +2701,12 @@ private final class MessageBubbleCell: UITableViewCell {
         }
 
         messageLabel.font = UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize)
+        messageLabel.attributedText = nil
         messageLabel.text = nil
+        messageLabel.isUserInteractionEnabled = false
+        noticeIconView.isHidden = true
+        noticeIconView.image = nil
+        textRowStack.isHidden = false
         linkPreviewCard.isHidden = true
         linkTitleLabel.text = nil
         linkHostLabel.text = nil
@@ -2638,19 +2721,27 @@ private final class MessageBubbleCell: UITableViewCell {
         loopingGifWidthConstraint?.isActive = false
         mediaActionButton.isHidden = true
         mediaActionButton.setTitle(nil, for: .normal)
+        mediaActionButton.setImage(nil, for: .normal)
         mediaButtonHeightConstraint?.isActive = false
 
         if event.isRedactedEvent() {
+            textRowStack.isHidden = false
             messageLabel.isHidden = false
-            messageLabel.text = "🚫 Pesan ini telah dihapus"
+            messageLabel.text = "Pesan ini telah dihapus"
             messageLabel.textColor = Theme.secondaryText
         } else if event.eventType == .roomEncrypted {
+            textRowStack.isHidden = false
             messageLabel.isHidden = false
             messageLabel.textColor = Theme.secondaryText
+            noticeIconView.isHidden = false
             if event.decryptionError != nil {
-                messageLabel.text = "🔒 Pesan terenkripsi (verifikasi / masukkan Recovery Key di Pengaturan)"
+                noticeIconView.image = IconFactory.lock(size: 15, color: Theme.secondaryText)
+                noticeIconView.tintColor = Theme.secondaryText
+                messageLabel.text = "Pesan terenkripsi (verifikasi / Recovery Key di Pengaturan)"
             } else {
-                messageLabel.text = "⏳ Mendekripsi pesan..."
+                noticeIconView.image = IconFactory.clock(size: 15, color: Theme.secondaryText)
+                noticeIconView.tintColor = Theme.secondaryText
+                messageLabel.text = "Mendekripsi pesan..."
             }
         } else {
             configureDecryptedContent(event, isPlayingAudio: isPlayingAudio, senderName: senderName)
@@ -2669,8 +2760,11 @@ private final class MessageBubbleCell: UITableViewCell {
                 statusIconView.image = IconFactory.doubleCheck(width: 18, height: 13, color: color)
                 statusIconView.tintColor = color
             case MXEventSentStateFailed:
-                metaLabel.text = "⚠️ \(editedTag)\(timeText)"
-                statusIconView.isHidden = true
+                metaLabel.text = "\(editedTag)\(timeText)"
+                statusIconView.isHidden = false
+                let warnColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
+                statusIconView.image = IconFactory.warning(size: 13, color: warnColor)
+                statusIconView.tintColor = warnColor
             default:
                 metaLabel.text = "\(editedTag)\(timeText)"
                 statusIconView.isHidden = false
@@ -2705,6 +2799,7 @@ private final class MessageBubbleCell: UITableViewCell {
             imageWidthConstraint?.constant = 148
             imageHeightConstraint?.isActive = true
             imageWidthConstraint?.isActive = true
+            textRowStack.isHidden = true
             messageLabel.isHidden = true
 
             let expectedId = event.eventId
@@ -2721,13 +2816,16 @@ private final class MessageBubbleCell: UITableViewCell {
                 mediaActionButton.isHidden = false
                 mediaButtonHeightConstraint?.constant = 38
                 mediaButtonHeightConstraint?.isActive = true
+                mediaActionButton.setImage(IconFactory.eye(visible: !viewOnceOpened, size: 17, color: Theme.waTealGreen), for: .normal)
+                mediaActionButton.tintColor = Theme.waTealGreen
                 if viewOnceOpened {
                     mediaMode = .none
-                    mediaActionButton.setTitle("👁️ Foto Sekali Lihat (Sudah dibuka)", for: .normal)
+                    mediaActionButton.setTitle("Foto sekali lihat (Sudah dibuka)", for: .normal)
                 } else {
                     mediaMode = .viewOnceImage
-                    mediaActionButton.setTitle("👁️ Foto Sekali Lihat — Ketuk untuk buka", for: .normal)
+                    mediaActionButton.setTitle("Foto sekali lihat — Ketuk untuk buka", for: .normal)
                 }
+                textRowStack.isHidden = true
                 messageLabel.isHidden = true
                 return
             }
@@ -2749,10 +2847,11 @@ private final class MessageBubbleCell: UITableViewCell {
             }
 
             if !ChatRoomMessageHelper.isImageFilename(body) {
+                textRowStack.isHidden = false
                 messageLabel.isHidden = false
-                messageLabel.text = body
-                messageLabel.textColor = Theme.primaryText
+                applyFormattedText(body)
             } else {
+                textRowStack.isHidden = true
                 messageLabel.isHidden = true
             }
             return
@@ -2766,8 +2865,11 @@ private final class MessageBubbleCell: UITableViewCell {
             let durMs = (info?["duration"] as? Int) ?? 0
             let secs = max(1, durMs / 1000)
             let durStr = durMs > 0 ? String(format: " (%d:%02d)", secs / 60, secs % 60) : ""
-            let icon = isPlayingAudio ? "⏸ Jeda Pesan Suara" : "▶ Putar Pesan Suara"
-            mediaActionButton.setTitle("\(icon)\(durStr)", for: .normal)
+            let iconImg = isPlayingAudio ? IconFactory.pause(size: 16, color: Theme.waTealGreen) : IconFactory.play(size: 16, color: Theme.waTealGreen)
+            mediaActionButton.setImage(iconImg, for: .normal)
+            mediaActionButton.tintColor = Theme.waTealGreen
+            mediaActionButton.setTitle((isPlayingAudio ? "Jeda Pesan Suara" : "Putar Pesan Suara") + durStr, for: .normal)
+            textRowStack.isHidden = true
             messageLabel.isHidden = true
             return
         }
@@ -2785,6 +2887,7 @@ private final class MessageBubbleCell: UITableViewCell {
                 loopingGifWidthConstraint?.constant = 215
                 loopingGifHeightConstraint?.isActive = true
                 loopingGifWidthConstraint?.isActive = true
+                textRowStack.isHidden = true
                 messageLabel.isHidden = true
                 let expectedId = event.eventId
                 MatrixService.shared.loadMediaFile(for: event, preferredExtension: "mp4") { [weak self] url in
@@ -2799,26 +2902,37 @@ private final class MessageBubbleCell: UITableViewCell {
             mediaButtonHeightConstraint?.isActive = true
             if isViewOnce && viewOnceOpened {
                 mediaMode = .none
-                mediaActionButton.setTitle("👁️ Video Sekali Lihat (Sudah dibuka)", for: .normal)
+                mediaActionButton.setImage(IconFactory.eye(visible: false, size: 17, color: Theme.waTealGreen), for: .normal)
+                mediaActionButton.tintColor = Theme.waTealGreen
+                mediaActionButton.setTitle("Video sekali lihat (Sudah dibuka)", for: .normal)
             } else {
                 mediaMode = .video
                 let durMs = (info?["duration"] as? Int) ?? 0
                 let secs = max(1, durMs / 1000)
                 let durStr = durMs > 0 ? String(format: " (%d:%02d)", secs / 60, secs % 60) : ""
-                let prefix = isViewOnce ? "👁️ Video Sekali Lihat" : "🎬 Putar Video"
+                let iconImg = isViewOnce ? IconFactory.eye(visible: true, size: 17, color: Theme.waTealGreen) : IconFactory.video(size: 17, color: Theme.waTealGreen)
+                mediaActionButton.setImage(iconImg, for: .normal)
+                mediaActionButton.tintColor = Theme.waTealGreen
+                let prefix = isViewOnce ? "Video sekali lihat" : "Putar Video"
                 mediaActionButton.setTitle("\(prefix)\(durStr)", for: .normal)
             }
+            textRowStack.isHidden = true
             messageLabel.isHidden = true
             return
         }
 
         if msgType == "m.file" {
+            textRowStack.isHidden = false
             messageLabel.isHidden = false
+            noticeIconView.isHidden = false
+            noticeIconView.image = IconFactory.paperclip(size: 15, color: Theme.secondaryText)
+            noticeIconView.tintColor = Theme.secondaryText
             messageLabel.textColor = Theme.primaryText
-            messageLabel.text = "📎 Berkas: \(body)"
+            messageLabel.text = "Berkas: \(body)"
             return
         }
 
+        textRowStack.isHidden = false
         messageLabel.isHidden = false
         messageLabel.textColor = Theme.primaryText
         if msgType == "m.emote" {
@@ -2830,18 +2944,66 @@ private final class MessageBubbleCell: UITableViewCell {
 
         if ChatRoomMessageHelper.isPureShortEmoji(body) {
             messageLabel.font = UIFont.systemFont(ofSize: 34)
+            messageLabel.text = body
+            return
         }
-        messageLabel.text = body.isEmpty ? "(Pesan kosong)" : body
+
+        applyFormattedText(body.isEmpty ? "(Pesan kosong)" : body)
 
         if let url = LinkPreviewService.shared.firstURL(in: body) {
             detectedURL = url
-            let expectedId = event.eventId
-            LinkPreviewService.shared.fetchMetadata(for: url) { [weak self] meta in
-                guard let self = self, self.currentEventId == expectedId, let meta = meta else { return }
-                self.linkPreviewCard.isHidden = false
-                self.linkTitleLabel.text = meta.title
-                self.linkHostLabel.text = meta.host
+            if let cachedMeta = LinkPreviewService.shared.cachedMetadata(for: url) {
+                linkPreviewCard.isHidden = false
+                linkTitleLabel.text = cachedMeta.title
+                linkHostLabel.text = cachedMeta.host
+            } else {
+                // Tampilkan host card ringan langsung sambil mengambil judul halaman tanpa perlu diklik
+                linkPreviewCard.isHidden = false
+                linkTitleLabel.text = url.host ?? url.absoluteString
+                linkHostLabel.text = url.absoluteString
+                let expectedId = event.eventId
+                LinkPreviewService.shared.fetchMetadata(for: url) { [weak self] meta in
+                    guard let self = self, self.currentEventId == expectedId, let meta = meta else { return }
+                    self.linkTitleLabel.text = meta.title
+                    self.linkHostLabel.text = meta.host
+                    self.callbacks?.onLayoutNeedsUpdate()
+                }
             }
+        }
+    }
+
+    private func applyFormattedText(_ text: String) {
+        let matches = LinkPreviewService.shared.urlMatches(in: text)
+        if matches.isEmpty {
+            messageLabel.textColor = Theme.primaryText
+            messageLabel.text = text
+            messageLabel.isUserInteractionEnabled = false
+            return
+        }
+
+        if detectedURL == nil {
+            detectedURL = matches.first?.0
+        }
+        messageLabel.isUserInteractionEnabled = true
+        let attr = NSMutableAttributedString(
+            string: text,
+            attributes: [
+                .font: messageLabel.font ?? UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize),
+                .foregroundColor: Theme.primaryText
+            ]
+        )
+        for (_, range) in matches {
+            attr.addAttributes([
+                .foregroundColor: Theme.waLinkBlue,
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ], range: range)
+        }
+        messageLabel.attributedText = attr
+    }
+
+    @objc private func handleMessageLabelTap() {
+        if let url = detectedURL {
+            callbacks?.onLinkTap(url)
         }
     }
 

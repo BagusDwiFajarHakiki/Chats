@@ -133,15 +133,25 @@ final class LoginViewController: UIViewController {
         homeServerField.keyboardType = .URL
         homeServerField.autocapitalizationType = .none
         homeServerField.autocorrectionType = .no
+        homeServerField.spellCheckingType = .no
+        homeServerField.inputAssistantItem.leadingBarButtonGroups = []
+        homeServerField.inputAssistantItem.trailingBarButtonGroups = []
         homeServerField.returnKeyType = .done
         homeServerField.delegate = self
 
         usernameField.keyboardType = .emailAddress
         usernameField.autocapitalizationType = .none
         usernameField.autocorrectionType = .no
+        usernameField.spellCheckingType = .no
+        usernameField.inputAssistantItem.leadingBarButtonGroups = []
+        usernameField.inputAssistantItem.trailingBarButtonGroups = []
         usernameField.returnKeyType = .next
         usernameField.delegate = self
 
+        passwordField.autocorrectionType = .no
+        passwordField.spellCheckingType = .no
+        passwordField.inputAssistantItem.leadingBarButtonGroups = []
+        passwordField.inputAssistantItem.trailingBarButtonGroups = []
         passwordField.returnKeyType = .go
         passwordField.delegate = self
 

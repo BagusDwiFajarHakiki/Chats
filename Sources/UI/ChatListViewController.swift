@@ -5,10 +5,12 @@ final class ChatListViewController: UIViewController {
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let refreshControl = UIRefreshControl()
-    private let topSearchBar = UISearchBar()
+    private let searchContainerView = UIView()
+    private let searchTextField = UITextField()
     private let verificationBanner = UIButton(type: .system)
     private let syncTitleLabel = UILabel()
     private var isSearchActive = false
+    private var searchDebounceWorkItem: DispatchWorkItem?
 
     private var activeRooms: [MXRoom] = []
     private var archivedRooms: [MXRoom] = []
@@ -47,11 +49,12 @@ final class ChatListViewController: UIViewController {
         super.viewWillDisappear(animated)
         isVisible = false
         if isSearchActive {
-            topSearchBar.resignFirstResponder()
+            searchTextField.resignFirstResponder()
         }
     }
 
     deinit {
+        searchDebounceWorkItem?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -72,10 +75,13 @@ final class ChatListViewController: UIViewController {
     }
 
     private func applySearchFieldTheme() {
-        if let tf = topSearchBar.value(forKey: "searchField") as? UITextField {
-            tf.backgroundColor = Theme.inputBackground
-            tf.textColor = Theme.primaryText
-        }
+        searchContainerView.backgroundColor = Theme.inputBackground
+        searchTextField.textColor = Theme.primaryText
+        searchTextField.keyboardAppearance = Theme.isDark ? .dark : .default
+        searchTextField.attributedPlaceholder = NSAttributedString(
+            string: "Cari chat...",
+            attributes: [.foregroundColor: Theme.secondaryText]
+        )
     }
 
     private func setupNavigationBar() {
@@ -84,7 +90,7 @@ final class ChatListViewController: UIViewController {
 
         if isSearchActive {
             navigationItem.leftBarButtonItem = nil
-            navigationItem.titleView = topSearchBar
+            navigationItem.titleView = searchContainerView
             let cancelBtn = UIBarButtonItem(title: "Batal", style: .plain, target: self, action: #selector(closeSearch))
             cancelBtn.tintColor = .white
             navigationItem.rightBarButtonItems = [cancelBtn]
@@ -131,44 +137,71 @@ final class ChatListViewController: UIViewController {
     }
 
     private func setupSearchBar() {
-        topSearchBar.delegate = self
-        topSearchBar.placeholder = "Cari chat..."
-        topSearchBar.searchBarStyle = .minimal
-        topSearchBar.tintColor = Theme.waTealGreen
-        topSearchBar.frame = CGRect(x: 0, y: 0, width: max(200, UIScreen.main.bounds.width - 96), height: 36)
+        let width = max(200, UIScreen.main.bounds.width - 96)
+        searchContainerView.frame = CGRect(x: 0, y: 0, width: width, height: 34)
+        searchContainerView.layer.cornerRadius = 17
+        searchContainerView.clipsToBounds = true
+
+        let iconView = UIImageView(image: IconFactory.search(size: 15, color: Theme.secondaryText))
+        iconView.tintColor = Theme.secondaryText
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        searchTextField.font = UIFont.systemFont(ofSize: 15)
+        searchTextField.tintColor = Theme.waTealGreen
+        searchTextField.clearButtonMode = .whileEditing
+        searchTextField.returnKeyType = .search
+        searchTextField.autocorrectionType = .no
+        searchTextField.spellCheckingType = .no
+        searchTextField.smartQuotesType = .no
+        searchTextField.smartDashesType = .no
+        searchTextField.smartInsertDeleteType = .no
+        searchTextField.inputAssistantItem.leadingBarButtonGroups = []
+        searchTextField.inputAssistantItem.trailingBarButtonGroups = []
+        searchTextField.delegate = self
+        searchTextField.addTarget(self, action: #selector(handleSearchTextChanged), for: .editingChanged)
+        searchTextField.translatesAutoresizingMaskIntoConstraints = false
+
+        searchContainerView.addSubview(iconView)
+        searchContainerView.addSubview(searchTextField)
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: searchContainerView.leadingAnchor, constant: 12),
+            iconView.centerYAnchor.constraint(equalTo: searchContainerView.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 15),
+            iconView.heightAnchor.constraint(equalToConstant: 15),
+
+            searchTextField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
+            searchTextField.trailingAnchor.constraint(equalTo: searchContainerView.trailingAnchor, constant: -8),
+            searchTextField.topAnchor.constraint(equalTo: searchContainerView.topAnchor),
+            searchTextField.bottomAnchor.constraint(equalTo: searchContainerView.bottomAnchor)
+        ])
         applySearchFieldTheme()
     }
 
     @objc private func openSearch() {
         isSearchActive = true
-        topSearchBar.frame = CGRect(x: 0, y: 0, width: max(200, UIScreen.main.bounds.width - 96), height: 36)
-        if let navBar = navigationController?.navigationBar {
-            UIView.transition(with: navBar, duration: 0.22, options: [.transitionCrossDissolve], animations: {
-                self.setupNavigationBar()
-                self.updateSyncTitle()
-            })
-        } else {
-            setupNavigationBar()
-            updateSyncTitle()
-        }
-        DispatchQueue.main.async { [weak self] in
-            self?.topSearchBar.becomeFirstResponder()
-        }
+        searchContainerView.frame = CGRect(x: 0, y: 0, width: max(200, UIScreen.main.bounds.width - 96), height: 34)
+        setupNavigationBar()
+        updateSyncTitle()
+        searchTextField.becomeFirstResponder()
     }
 
     @objc private func closeSearch() {
-        topSearchBar.resignFirstResponder()
-        topSearchBar.text = ""
+        searchDebounceWorkItem?.cancel()
+        searchTextField.resignFirstResponder()
+        searchTextField.text = ""
         isSearchActive = false
-        if let navBar = navigationController?.navigationBar {
-            UIView.transition(with: navBar, duration: 0.22, options: [.transitionCrossDissolve], animations: {
-                self.setupNavigationBar()
-                self.reloadRooms()
-            })
-        } else {
-            setupNavigationBar()
-            reloadRooms()
+        setupNavigationBar()
+        reloadRooms()
+    }
+
+    @objc private func handleSearchTextChanged() {
+        searchDebounceWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.reloadRooms()
         }
+        searchDebounceWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
     }
 
     private func setupVerificationBanner() {
@@ -258,7 +291,7 @@ final class ChatListViewController: UIViewController {
             return
         }
         needsReloadWhenVisible = false
-        let query = topSearchBar.text ?? ""
+        let query = searchTextField.text ?? ""
         let newActive = MatrixService.shared.activeChatRooms(searchQuery: query)
         let newArchived = query.isEmpty ? MatrixService.shared.archivedChatRooms() : []
 
@@ -570,13 +603,10 @@ extension ChatListViewController: UITableViewDataSource, UITableViewDelegate {
     }
 }
 
-extension ChatListViewController: UISearchBarDelegate {
-    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-        reloadRooms()
-    }
-
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-        searchBar.resignFirstResponder()
+extension ChatListViewController: UITextFieldDelegate {
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
     }
 }
 
@@ -800,6 +830,7 @@ final class ChatListCell: UITableViewCell {
     private let timeLabel = UILabel()
     private let previewStack = UIStackView()
     private let statusIconView = UIImageView()
+    private let mediaTypeIconView = UIImageView()
     private let messageLabel = UILabel()
     private let iconsStack = UIStackView()
     private let pinIconView = UIImageView()
@@ -832,12 +863,15 @@ final class ChatListCell: UITableViewCell {
         avatarView.addSubview(avatarImageView)
 
         nameLabel.textColor = Theme.primaryText
+        nameLabel.numberOfLines = 1
+        nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
         timeLabel.font = UIFont.systemFont(ofSize: 12)
         timeLabel.textColor = Theme.secondaryText
         timeLabel.textAlignment = .right
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -849,16 +883,28 @@ final class ChatListCell: UITableViewCell {
         statusIconView.widthAnchor.constraint(equalToConstant: 16).isActive = true
         statusIconView.heightAnchor.constraint(equalToConstant: 12).isActive = true
 
+        mediaTypeIconView.contentMode = .scaleAspectFit
+        mediaTypeIconView.isHidden = true
+        mediaTypeIconView.setContentHuggingPriority(.required, for: .horizontal)
+        mediaTypeIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        mediaTypeIconView.translatesAutoresizingMaskIntoConstraints = false
+        mediaTypeIconView.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        mediaTypeIconView.heightAnchor.constraint(equalToConstant: 14).isActive = true
+
         messageLabel.textColor = Theme.secondaryText
-        messageLabel.numberOfLines = 2
+        messageLabel.numberOfLines = 1
+        messageLabel.lineBreakMode = .byTruncatingTail
+        messageLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
 
         previewStack.axis = .horizontal
         previewStack.spacing = 4
         previewStack.alignment = .center
+        previewStack.distribution = .fill
         previewStack.translatesAutoresizingMaskIntoConstraints = false
         previewStack.addArrangedSubview(statusIconView)
+        previewStack.addArrangedSubview(mediaTypeIconView)
         previewStack.addArrangedSubview(messageLabel)
 
         pinIconView.image = IconFactory.pin(size: 14, color: Theme.secondaryText)
@@ -889,6 +935,8 @@ final class ChatListCell: UITableViewCell {
         iconsStack.axis = .horizontal
         iconsStack.spacing = 6
         iconsStack.alignment = .center
+        iconsStack.setContentHuggingPriority(.required, for: .horizontal)
+        iconsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         iconsStack.translatesAutoresizingMaskIntoConstraints = false
         iconsStack.addArrangedSubview(muteIconView)
         iconsStack.addArrangedSubview(pinIconView)
@@ -914,17 +962,17 @@ final class ChatListCell: UITableViewCell {
             avatarImageView.leadingAnchor.constraint(equalTo: avatarView.leadingAnchor),
             avatarImageView.trailingAnchor.constraint(equalTo: avatarView.trailingAnchor),
 
-            nameLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            nameLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 13),
             nameLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 14),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: timeLabel.leadingAnchor, constant: -8),
+            nameLabel.trailingAnchor.constraint(equalTo: timeLabel.leadingAnchor, constant: -8),
 
             timeLabel.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
             timeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
 
-            previewStack.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
+            previewStack.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 5),
             previewStack.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            previewStack.trailingAnchor.constraint(lessThanOrEqualTo: iconsStack.leadingAnchor, constant: -8),
-            previewStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -10),
+            previewStack.trailingAnchor.constraint(equalTo: iconsStack.leadingAnchor, constant: -8),
+            previewStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
 
             iconsStack.centerYAnchor.constraint(equalTo: previewStack.centerYAnchor),
             iconsStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
@@ -974,20 +1022,50 @@ final class ChatListCell: UITableViewCell {
                 let color = lastInfo.isReadByOther ? Theme.waReadBlue : Theme.secondaryText
                 statusIconView.image = IconFactory.doubleCheck(width: 16, height: 12, color: color)
                 statusIconView.tintColor = color
-                messageLabel.text = lastInfo.preview
             case MXEventSentStateFailed:
-                statusIconView.isHidden = true
-                messageLabel.text = "⚠️ \(lastInfo.preview)"
+                statusIconView.isHidden = false
+                let warnColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
+                statusIconView.image = IconFactory.warning(size: 13, color: warnColor)
+                statusIconView.tintColor = warnColor
             default:
                 statusIconView.isHidden = false
                 statusIconView.image = IconFactory.singleCheck(size: 12, color: Theme.secondaryText)
                 statusIconView.tintColor = Theme.secondaryText
-                messageLabel.text = lastInfo.preview
             }
         } else {
             statusIconView.isHidden = true
-            messageLabel.text = lastInfo.preview
         }
+
+        let previewText = lastInfo.preview
+        let checkSuffix = previewText.components(separatedBy: ": ").last ?? previewText
+        if checkSuffix == "Foto" || checkSuffix == "GIF" {
+            mediaTypeIconView.isHidden = false
+            mediaTypeIconView.image = IconFactory.camera(size: 13, color: Theme.secondaryText)
+            mediaTypeIconView.tintColor = Theme.secondaryText
+        } else if checkSuffix == "Video" {
+            mediaTypeIconView.isHidden = false
+            mediaTypeIconView.image = IconFactory.video(size: 13, color: Theme.secondaryText)
+            mediaTypeIconView.tintColor = Theme.secondaryText
+        } else if checkSuffix == "Pesan suara" {
+            mediaTypeIconView.isHidden = false
+            mediaTypeIconView.image = IconFactory.mic(size: 13, color: Theme.secondaryText)
+            mediaTypeIconView.tintColor = Theme.secondaryText
+        } else if checkSuffix == "Stiker" {
+            mediaTypeIconView.isHidden = false
+            mediaTypeIconView.image = IconFactory.stickerIcon(size: 13, color: Theme.secondaryText)
+            mediaTypeIconView.tintColor = Theme.secondaryText
+        } else if checkSuffix.hasPrefix("Berkas") {
+            mediaTypeIconView.isHidden = false
+            mediaTypeIconView.image = IconFactory.paperclip(size: 13, color: Theme.secondaryText)
+            mediaTypeIconView.tintColor = Theme.secondaryText
+        } else if previewText == "Pesan terenkripsi" {
+            mediaTypeIconView.isHidden = false
+            mediaTypeIconView.image = IconFactory.lock(size: 13, color: Theme.secondaryText)
+            mediaTypeIconView.tintColor = Theme.secondaryText
+        } else {
+            mediaTypeIconView.isHidden = true
+        }
+        messageLabel.text = previewText
 
         let ts = room.summary?.lastMessage?.originServerTs ?? 0
         timeLabel.text = Theme.formatChatListTimestamp(ts)

@@ -134,6 +134,12 @@ enum Theme {
     static let waTealGreen = UIColor(red: 18/255, green: 140/255, blue: 126/255, alpha: 1)  // #128C7E
     static let waReadBlue = UIColor(red: 83/255, green: 189/255, blue: 235/255, alpha: 1)   // #53BDEB
 
+    static var waLinkBlue: UIColor {
+        return isDark
+            ? UIColor(red: 100/255, green: 181/255, blue: 246/255, alpha: 1) // #64B5F6
+            : UIColor(red: 2/255, green: 126/255, blue: 181/255, alpha: 1)   // #027EB5
+    }
+
     static var screenBackground: UIColor {
         return isDark
             ? UIColor(red: 17/255, green: 27/255, blue: 33/255, alpha: 1)   // #111B21

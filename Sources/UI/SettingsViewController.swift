@@ -99,20 +99,34 @@ final class SettingsViewController: UITableViewController {
             } else if indexPath.row == 1 {
                 cell.textLabel?.text = "Status Perangkat"
                 let verified = MatrixService.shared.isCurrentDeviceVerified
-                cell.detailTextLabel?.text = verified ? "Terverifikasi ✅" : "Belum Verifikasi ⚠️"
+                cell.detailTextLabel?.text = verified ? "Terverifikasi" : "Belum Verifikasi"
+                cell.detailTextLabel?.textColor = verified ? Theme.waTealGreen : Theme.warningText
                 cell.selectionStyle = .none
             } else if indexPath.row == 2 {
+                let verified = MatrixService.shared.isCurrentDeviceVerified
                 cell.textLabel?.text = "Verifikasi Emoji via Beeper"
-                cell.textLabel?.textColor = Theme.waTealGreen
-                cell.accessoryType = .disclosureIndicator
+                if verified {
+                    cell.textLabel?.textColor = Theme.secondaryText
+                    cell.detailTextLabel?.text = "Sudah Terverifikasi"
+                    cell.detailTextLabel?.textColor = Theme.waTealGreen
+                    cell.accessoryType = .checkmark
+                    cell.tintColor = Theme.waTealGreen
+                    cell.selectionStyle = .none
+                } else {
+                    cell.textLabel?.textColor = Theme.waTealGreen
+                    cell.detailTextLabel?.text = "Ketuk untuk verifikasi"
+                    cell.detailTextLabel?.textColor = Theme.secondaryText
+                    cell.accessoryType = .disclosureIndicator
+                    cell.selectionStyle = .default
+                }
             } else {
                 cell.textLabel?.text = "Recovery Key"
                 if let saved = CredentialStore.loadRecoveryKey() {
                     let preview: String
                     if saved.count > 10 {
-                        preview = "\(saved.prefix(4))••••\(saved.suffix(4)) ✓"
+                        preview = "\(saved.prefix(4))••••\(saved.suffix(4))"
                     } else {
-                        preview = "Tersimpan ✓"
+                        preview = "Tersimpan"
                     }
                     cell.detailTextLabel?.text = preview
                     cell.detailTextLabel?.textColor = Theme.waTealGreen
@@ -160,6 +174,7 @@ final class SettingsViewController: UITableViewController {
         switch Section(rawValue: indexPath.section)! {
         case .account:
             if indexPath.row == 2 {
+                guard !MatrixService.shared.isCurrentDeviceVerified else { return }
                 startSelfVerification()
             } else if indexPath.row == 3 {
                 handleRecoveryKeyTap()

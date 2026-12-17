@@ -15,6 +15,7 @@ final class LinkPreviewService {
     private let cache = NSCache<NSString, LinkMetadataBox>()
     private var inFlight: [String: [(LinkMetadata?) -> Void]] = [:]
     private let lock = NSLock()
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     private final class LinkMetadataBox: NSObject {
         let value: LinkMetadata?
@@ -24,23 +25,32 @@ final class LinkPreviewService {
     }
 
     private init() {
-        cache.countLimit = 100
+        cache.countLimit = 150
     }
 
     func firstURL(in text: String) -> URL? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return nil
+        return urlMatches(in: text).first?.0
+    }
+
+    func urlMatches(in text: String) -> [(URL, NSRange)] {
+        guard !text.isEmpty, let detector = Self.linkDetector else {
+            return []
         }
         let range = NSRange(location: 0, length: text.utf16.count)
         let matches = detector.matches(in: text, options: [], range: range)
+        var results: [(URL, NSRange)] = []
         for match in matches {
             if let url = match.url,
                let scheme = url.scheme?.lowercased(),
                scheme == "http" || scheme == "https" {
-                return url
+                results.append((url, match.range))
             }
         }
-        return nil
+        return results
+    }
+
+    func cachedMetadata(for url: URL) -> LinkMetadata? {
+        return cache.object(forKey: url.absoluteString as NSString)?.value
     }
 
     func fetchMetadata(for url: URL, completion: @escaping (LinkMetadata?) -> Void) {
@@ -59,8 +69,9 @@ final class LinkPreviewService {
         inFlight[url.absoluteString] = [completion]
         lock.unlock()
 
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 6.0)
+        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 4.0)
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 12_5_7 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        request.setValue("bytes=0-32767", forHTTPHeaderField: "Range")
 
         URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             var parsed: LinkMetadata?

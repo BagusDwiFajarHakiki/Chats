@@ -460,6 +460,216 @@ enum IconFactory {
         }
     }
 
+    static func close(size: CGFloat = 18, color: UIColor = .white) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.12)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: w * 0.22, y: h * 0.22))
+            ctx.addLine(to: CGPoint(x: w * 0.78, y: h * 0.78))
+            ctx.move(to: CGPoint(x: w * 0.78, y: h * 0.22))
+            ctx.addLine(to: CGPoint(x: w * 0.22, y: h * 0.78))
+            ctx.strokePath()
+        }
+    }
+
+    static func play(size: CGFloat = 16, color: UIColor = Theme.waTealGreen) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.26, y: h * 0.18))
+            path.addLine(to: CGPoint(x: w * 0.82, y: h * 0.50))
+            path.addLine(to: CGPoint(x: w * 0.26, y: h * 0.82))
+            path.close()
+            ctx.setFillColor(color.cgColor)
+            ctx.addPath(path.cgPath)
+            ctx.fillPath()
+        }
+    }
+
+    static func pause(size: CGFloat = 16, color: UIColor = Theme.waTealGreen) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setFillColor(color.cgColor)
+            ctx.fill(CGRect(x: w * 0.24, y: h * 0.20, width: w * 0.18, height: h * 0.60))
+            ctx.fill(CGRect(x: w * 0.58, y: h * 0.20, width: w * 0.18, height: h * 0.60))
+        }
+    }
+
+    static func camera(size: CGFloat = 16, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.09)
+            ctx.setLineJoin(.round)
+
+            let body = UIBezierPath(roundedRect: CGRect(x: w * 0.12, y: h * 0.28, width: w * 0.76, height: h * 0.52), cornerRadius: w * 0.10)
+            ctx.addPath(body.cgPath)
+
+            let top = UIBezierPath()
+            top.move(to: CGPoint(x: w * 0.34, y: h * 0.28))
+            top.addLine(to: CGPoint(x: w * 0.40, y: h * 0.18))
+            top.addLine(to: CGPoint(x: w * 0.60, y: h * 0.18))
+            top.addLine(to: CGPoint(x: w * 0.66, y: h * 0.28))
+            ctx.addPath(top.cgPath)
+            ctx.strokePath()
+
+            let r = w * 0.14
+            ctx.strokeEllipse(in: CGRect(x: w * 0.50 - r, y: h * 0.54 - r, width: r * 2, height: r * 2))
+        }
+    }
+
+    static func video(size: CGFloat = 16, color: UIColor = Theme.waTealGreen) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.09)
+            ctx.setLineJoin(.round)
+
+            let body = UIBezierPath(roundedRect: CGRect(x: w * 0.12, y: h * 0.26, width: w * 0.54, height: h * 0.48), cornerRadius: w * 0.10)
+            ctx.addPath(body.cgPath)
+
+            let lens = UIBezierPath()
+            lens.move(to: CGPoint(x: w * 0.66, y: h * 0.42))
+            lens.addLine(to: CGPoint(x: w * 0.88, y: h * 0.28))
+            lens.addLine(to: CGPoint(x: w * 0.88, y: h * 0.72))
+            lens.addLine(to: CGPoint(x: w * 0.66, y: h * 0.58))
+            lens.close()
+            ctx.addPath(lens.cgPath)
+            ctx.strokePath()
+        }
+    }
+
+    static func stickerIcon(size: CGFloat = 16, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.09)
+            ctx.setLineJoin(.round)
+
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.20, y: h * 0.16))
+            path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.16))
+            path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.60))
+            path.addLine(to: CGPoint(x: w * 0.56, y: h * 0.84))
+            path.addLine(to: CGPoint(x: w * 0.20, y: h * 0.84))
+            path.close()
+            ctx.addPath(path.cgPath)
+
+            ctx.move(to: CGPoint(x: w * 0.56, y: h * 0.84))
+            ctx.addLine(to: CGPoint(x: w * 0.56, y: h * 0.60))
+            ctx.addLine(to: CGPoint(x: w * 0.80, y: h * 0.60))
+            ctx.strokePath()
+        }
+    }
+
+    static func lock(size: CGFloat = 15, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.095)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            let shackle = UIBezierPath(arcCenter: CGPoint(x: w * 0.50, y: h * 0.38), radius: w * 0.18, startAngle: .pi, endAngle: 0, clockwise: true)
+            ctx.addPath(shackle.cgPath)
+            ctx.move(to: CGPoint(x: w * 0.32, y: h * 0.38))
+            ctx.addLine(to: CGPoint(x: w * 0.32, y: h * 0.46))
+            ctx.move(to: CGPoint(x: w * 0.68, y: h * 0.38))
+            ctx.addLine(to: CGPoint(x: w * 0.68, y: h * 0.46))
+
+            let body = UIBezierPath(roundedRect: CGRect(x: w * 0.22, y: h * 0.46, width: w * 0.56, height: h * 0.38), cornerRadius: w * 0.08)
+            ctx.addPath(body.cgPath)
+            ctx.strokePath()
+        }
+    }
+
+    static func warning(size: CGFloat = 15, color: UIColor = .systemRed) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setFillColor(color.cgColor)
+            ctx.setLineWidth(w * 0.095)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            let tri = UIBezierPath()
+            tri.move(to: CGPoint(x: w * 0.50, y: h * 0.16))
+            tri.addLine(to: CGPoint(x: w * 0.86, y: h * 0.82))
+            tri.addLine(to: CGPoint(x: w * 0.14, y: h * 0.82))
+            tri.close()
+            ctx.addPath(tri.cgPath)
+            ctx.move(to: CGPoint(x: w * 0.50, y: h * 0.40))
+            ctx.addLine(to: CGPoint(x: w * 0.50, y: h * 0.60))
+            ctx.strokePath()
+
+            let dotR = w * 0.055
+            ctx.fillEllipse(in: CGRect(x: w * 0.50 - dotR, y: h * 0.70 - dotR, width: dotR * 2, height: dotR * 2))
+        }
+    }
+
+    static func checkCircle(size: CGFloat = 44, color: UIColor = Theme.waAccentGreen) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.08)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            ctx.strokeEllipse(in: rect.insetBy(dx: w * 0.10, dy: h * 0.10))
+            let check = UIBezierPath()
+            check.move(to: CGPoint(x: w * 0.30, y: h * 0.52))
+            check.addLine(to: CGPoint(x: w * 0.44, y: h * 0.66))
+            check.addLine(to: CGPoint(x: w * 0.70, y: h * 0.36))
+            ctx.addPath(check.cgPath)
+            ctx.strokePath()
+        }
+    }
+
+    static func crossCircle(size: CGFloat = 44, color: UIColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.08)
+            ctx.setLineCap(.round)
+
+            ctx.strokeEllipse(in: rect.insetBy(dx: w * 0.10, dy: h * 0.10))
+            ctx.move(to: CGPoint(x: w * 0.34, y: h * 0.34))
+            ctx.addLine(to: CGPoint(x: w * 0.66, y: h * 0.66))
+            ctx.move(to: CGPoint(x: w * 0.66, y: h * 0.34))
+            ctx.addLine(to: CGPoint(x: w * 0.34, y: h * 0.66))
+            ctx.strokePath()
+        }
+    }
+
+    static func clock(size: CGFloat = 15, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.095)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            ctx.strokeEllipse(in: rect.insetBy(dx: w * 0.14, dy: h * 0.14))
+            ctx.move(to: CGPoint(x: w * 0.50, y: h * 0.30))
+            ctx.addLine(to: CGPoint(x: w * 0.50, y: h * 0.52))
+            ctx.addLine(to: CGPoint(x: w * 0.66, y: h * 0.62))
+            ctx.strokePath()
+        }
+    }
+
     private static func render(size: CGFloat, color: UIColor, draw: (CGContext, CGRect) -> Void) -> UIImage {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
         let img = renderer.image { context in
