@@ -1,0 +1,8 @@
+Pods/
+build/
+*.xcodeproj
+*.xcworkspace
+!default.xcworkspace
+xcuserdata/
+DerivedData/
+.DS_Store

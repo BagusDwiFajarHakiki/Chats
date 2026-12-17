@@ -1,0 +1,79 @@
+import Foundation
+import Security
+import MatrixSDK
+
+struct SavedCredentials: Codable {
+    let homeServer: String
+    let userId: String
+    let accessToken: String
+    let deviceId: String?
+}
+
+/// Menyimpan kredensial Matrix secara aman di iOS Keychain.
+enum CredentialStore {
+    private static let service = "com.beeperlite.app.credentials"
+    private static let account = "primaryMatrixAccount"
+
+    static func save(credentials: MXCredentials) {
+        guard let homeServer = credentials.homeServer,
+              let userId = credentials.userId,
+              let accessToken = credentials.accessToken else {
+            return
+        }
+
+        let payload = SavedCredentials(
+            homeServer: homeServer,
+            userId: userId,
+            accessToken: accessToken,
+            deviceId: credentials.deviceId
+        )
+
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+
+        delete()
+
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func load() -> MXCredentials? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+
+        var item: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess,
+              let data = item as? Data,
+              let saved = try? JSONDecoder().decode(SavedCredentials.self, from: data) else {
+            return nil
+        }
+
+        let credentials = MXCredentials(
+            homeServer: saved.homeServer,
+            userId: saved.userId,
+            accessToken: saved.accessToken
+        )
+        credentials.deviceId = saved.deviceId
+        return credentials
+    }
+
+    static func delete() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
