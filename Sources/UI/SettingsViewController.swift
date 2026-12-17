@@ -52,7 +52,7 @@ final class SettingsViewController: UITableViewController {
         switch Section(rawValue: section)! {
         case .account: return 4
         case .chatsBehavior: return 1
-        case .appearance: return 4
+        case .appearance: return 2
         case .session: return 2
         }
     }
@@ -61,7 +61,7 @@ final class SettingsViewController: UITableViewController {
         switch Section(rawValue: section)! {
         case .account: return "Akun & Enkripsi (Beeper)"
         case .chatsBehavior: return "Arsip Chat"
-        case .appearance: return "Tampilan & Filter"
+        case .appearance: return "Tampilan"
         case .session: return "Penyimpanan & Sesi"
         }
     }
@@ -129,26 +129,10 @@ final class SettingsViewController: UITableViewController {
                 cell.textLabel?.text = "Tema Tampilan"
                 cell.detailTextLabel?.text = Theme.currentThemeMode.title
                 cell.accessoryType = .disclosureIndicator
-            } else if indexPath.row == 1 {
+            } else {
                 cell.textLabel?.text = "Ukuran Teks"
                 cell.detailTextLabel?.text = Theme.currentFontScale.title
                 cell.accessoryType = .disclosureIndicator
-            } else if indexPath.row == 2 {
-                cell.textLabel?.text = "Sembunyikan Room Space"
-                let toggle = UISwitch()
-                toggle.onTintColor = Theme.waAccentGreen
-                toggle.isOn = Theme.hideSpaces
-                toggle.addTarget(self, action: #selector(toggleHideSpaces(_:)), for: .valueChanged)
-                cell.accessoryView = toggle
-                cell.selectionStyle = .none
-            } else {
-                cell.textLabel?.text = "Sembunyikan Chat Kosong"
-                let toggle = UISwitch()
-                toggle.onTintColor = Theme.waAccentGreen
-                toggle.isOn = Theme.hideEmptyRooms
-                toggle.addTarget(self, action: #selector(toggleHideEmpty(_:)), for: .valueChanged)
-                cell.accessoryView = toggle
-                cell.selectionStyle = .none
             }
 
         case .session:
@@ -280,14 +264,6 @@ final class SettingsViewController: UITableViewController {
 
     @objc private func toggleKeepArchived(_ sender: UISwitch) {
         ChatPreferences.shared.keepArchivedChats = sender.isOn
-    }
-
-    @objc private func toggleHideSpaces(_ sender: UISwitch) {
-        Theme.hideSpaces = sender.isOn
-    }
-
-    @objc private func toggleHideEmpty(_ sender: UISwitch) {
-        Theme.hideEmptyRooms = sender.isOn
     }
 
     private func confirmResync() {

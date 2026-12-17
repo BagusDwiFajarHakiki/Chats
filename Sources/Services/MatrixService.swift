@@ -39,6 +39,9 @@ final class MatrixService {
     private var failedAvatarUsers = Set<String>()
     private var inFlightAvatarRooms = Set<String>()
     private var cachedLastPreviews: [String: String] = [:]
+    private var cachedLastSenders: [String: String] = [:]
+    private var cachedLastEventIds: [String: String] = [:]
+    private var previewDecryptAttempted = Set<String>()
     private var cachedReadTimestamps: [String: UInt64] = [:]
     private var lastReceiptCheckDates: [String: Date] = [:]
     private var resetSummaryAttempted = Set<String>()
@@ -47,6 +50,8 @@ final class MatrixService {
 
     private(set) var isSyncingInitialData = false
     private(set) var lastSyncErrorMessage: String?
+    private(set) var activeVerificationRequest: MXKeyVerificationRequest?
+    private(set) var lastVerificationErrorMessage: String?
 
     /// Transaksi verifikasi SAS (emoji) yang sedang aktif, bila ada.
     var activeSASTransaction: MXSASTransaction? {
@@ -216,6 +221,7 @@ final class MatrixService {
             configureUnverifiedDevicePolicy()
             ChatPreferences.shared.syncFromServerAccountData(session)
             ChatPreferences.shared.syncPushRulesUpdated(session)
+            decryptLatestRoomPreviewsIfNeeded()
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
             NotificationCenter.default.post(name: .matrixSessionStateChanged, object: nil)
             completion?(.success(()))
@@ -269,9 +275,14 @@ final class MatrixService {
         failedAvatarUsers.removeAll()
         inFlightAvatarRooms.removeAll()
         cachedLastPreviews.removeAll()
+        cachedLastSenders.removeAll()
+        cachedLastEventIds.removeAll()
+        previewDecryptAttempted.removeAll()
         cachedReadTimestamps.removeAll()
         lastReceiptCheckDates.removeAll()
         resetSummaryAttempted.removeAll()
+        activeVerificationRequest = nil
+        lastVerificationErrorMessage = nil
         NotificationCenter.default.post(name: .matrixDidLogout, object: nil)
     }
 
@@ -283,6 +294,8 @@ final class MatrixService {
         }
         observers.removeAll()
         activeSASTransaction = nil
+        activeVerificationRequest = nil
+        lastVerificationErrorMessage = nil
         session?.close()
         session = nil
         restClient = nil
@@ -292,6 +305,9 @@ final class MatrixService {
         roomsUpdateWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             self?.cachedLastPreviews.removeAll()
+            self?.cachedLastSenders.removeAll()
+            self?.cachedLastEventIds.removeAll()
+            self?.decryptLatestRoomPreviewsIfNeeded()
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
         }
         roomsUpdateWorkItem = item
@@ -338,6 +354,11 @@ final class MatrixService {
             self?.handleIncomingVerificationRequest(req)
         }
 
+        let reqChangedObs = nc.addObserver(forName: NSNotification.Name.MXKeyVerificationRequestDidChange, object: nil, queue: .main) { [weak self] note in
+            guard let req = note.object as? MXKeyVerificationRequest else { return }
+            self?.handleVerificationRequestDidChange(req)
+        }
+
         let newTxObs = nc.addObserver(forName: NSNotification.Name.MXKeyVerificationManagerNewTransaction, object: nil, queue: .main) { [weak self] note in
             guard let tx = note.userInfo?[MXKeyVerificationManagerNotificationTransactionKey] as? MXSASTransaction else {
                 return
@@ -350,25 +371,70 @@ final class MatrixService {
             self?.handleSASTransaction(tx)
         }
 
-        observers = [syncObs, summaryObs, decryptObs, stateObs, accountDataObs, pushRulesObs, newReqObs, newTxObs, txChangedObs]
+        observers = [syncObs, summaryObs, decryptObs, stateObs, accountDataObs, pushRulesObs, newReqObs, reqChangedObs, newTxObs, txChangedObs]
     }
 
     private func handleIncomingVerificationRequest(_ request: MXKeyVerificationRequest) {
         guard request.state == MXKeyVerificationRequestStatePending else { return }
+        activeVerificationRequest = request
+        lastVerificationErrorMessage = nil
         request.accept(withMethods: [MXKeyVerificationMethodSAS], success: { [weak self] in
-            self?.session?.crypto?.keyVerificationManager.beginKeyVerification(
-                from: request,
-                method: MXKeyVerificationMethodSAS,
-                success: { tx in
-                    if let sas = tx as? MXSASTransaction {
-                        DispatchQueue.main.async {
-                            self?.activeSASTransaction = sas
-                        }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+            }
+            // Beri kesempatan inisiator (Beeper) mengirim start; jika belum ada transaksi, mulai dari sisi kita
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                guard let self = self,
+                      self.activeSASTransaction == nil,
+                      request.state == MXKeyVerificationRequestStateReady else { return }
+                self.beginSAS(from: request)
+            }
+        }, failure: { [weak self] error in
+            DispatchQueue.main.async {
+                self?.lastVerificationErrorMessage = error.localizedDescription
+                NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+            }
+        })
+    }
+
+    private func handleVerificationRequestDidChange(_ request: MXKeyVerificationRequest) {
+        guard request.requestId == activeVerificationRequest?.requestId || activeVerificationRequest == nil else { return }
+        activeVerificationRequest = request
+        switch request.state {
+        case MXKeyVerificationRequestStateReady:
+            if activeSASTransaction == nil && request.isFromMyDevice {
+                beginSAS(from: request)
+            }
+            NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+        case MXKeyVerificationRequestStateCancelled, MXKeyVerificationRequestStateCancelledByMe:
+            lastVerificationErrorMessage = request.reasonCancelCode?.humanReadable ?? "Verifikasi dibatalkan."
+            NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+        case MXKeyVerificationRequestStateExpired:
+            lastVerificationErrorMessage = "Permintaan verifikasi kedaluwarsa. Coba lagi."
+            NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+        default:
+            NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+        }
+    }
+
+    private func beginSAS(from request: MXKeyVerificationRequest) {
+        session?.crypto?.keyVerificationManager.beginKeyVerification(
+            from: request,
+            method: MXKeyVerificationMethodSAS,
+            success: { [weak self] tx in
+                if let sas = tx as? MXSASTransaction {
+                    DispatchQueue.main.async {
+                        self?.activeSASTransaction = sas
                     }
-                },
-                failure: { _ in }
-            )
-        }, failure: { _ in })
+                }
+            },
+            failure: { [weak self] error in
+                DispatchQueue.main.async {
+                    self?.lastVerificationErrorMessage = error.localizedDescription
+                    NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+                }
+            }
+        )
     }
 
     private func handleSASTransaction(_ tx: MXSASTransaction) {
@@ -401,12 +467,21 @@ final class MatrixService {
             return
         }
 
+        activeSASTransaction = nil
+        activeVerificationRequest = nil
+        lastVerificationErrorMessage = nil
+
         crypto.keyVerificationManager.requestVerificationByToDevice(
             withUserId: userId,
             deviceIds: nil,
             methods: [MXKeyVerificationMethodSAS],
-            success: { _ in
+            success: { [weak self] request in
                 DispatchQueue.main.async {
+                    self?.activeVerificationRequest = request
+                    if request.state == MXKeyVerificationRequestStateReady {
+                        self?.beginSAS(from: request)
+                    }
+                    NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
                     completion(.success(()))
                 }
             },
@@ -416,6 +491,19 @@ final class MatrixService {
                 }
             }
         )
+    }
+
+    func cancelActiveVerification() {
+        if let tx = activeSASTransaction, tx.state != MXSASTransactionStateVerified {
+            tx.cancel(with: MXTransactionCancelCode.user())
+        }
+        if let req = activeVerificationRequest,
+           req.state == MXKeyVerificationRequestStatePending || req.state == MXKeyVerificationRequestStateReady {
+            req.cancel(with: MXTransactionCancelCode.user(), success: nil, failure: nil)
+        }
+        activeSASTransaction = nil
+        activeVerificationRequest = nil
+        lastVerificationErrorMessage = nil
     }
 
     // MARK: - Pemulihan Kunci (SSSS / Recovery Service + Key Backup Server)
@@ -736,9 +824,15 @@ final class MatrixService {
         resetSummaryAttempted.removeAll()
         lastReceiptCheckDates.removeAll()
 
+        previewDecryptAttempted.removeAll()
+        decryptLatestRoomPreviewsIfNeeded()
+
         let finish: () -> Void = { [weak self] in
             DispatchQueue.main.async {
                 self?.cachedLastPreviews.removeAll()
+                self?.cachedLastSenders.removeAll()
+                self?.cachedLastEventIds.removeAll()
+                self?.decryptLatestRoomPreviewsIfNeeded()
                 NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                 completion()
             }
@@ -760,6 +854,58 @@ final class MatrixService {
         }
     }
 
+    func decryptLatestRoomPreviewsIfNeeded() {
+        guard let session = session else { return }
+        var toDecrypt: [MXEvent] = []
+        var roomsToRefresh: [MXRoom] = []
+
+        for room in session.rooms {
+            guard let summary = room.summary else { continue }
+            guard summary.membership == .join else { continue }
+            let needsPreview = (summary.lastMessage == nil)
+                || ((summary.lastMessage?.text ?? "").isEmpty && (summary.lastMessage?.attributedText?.string ?? "").isEmpty)
+            guard needsPreview else { continue }
+
+            if let enumerator = room.enumeratorForStoredMessages {
+                var checked = 0
+                while checked < 5, let ev = enumerator.nextEvent {
+                    checked += 1
+                    if ev.eventType == .roomEncrypted && !ev.isRedactedEvent() {
+                        let key = ev.eventId ?? "\(room.roomId)_\(ev.originServerTs)"
+                        if !previewDecryptAttempted.contains(key) {
+                            previewDecryptAttempted.insert(key)
+                            toDecrypt.append(ev)
+                            roomsToRefresh.append(room)
+                        }
+                        break
+                    } else if (ev.eventType == .roomMessage || ev.type == kMXEventTypeStringSticker) && !ev.isRedactedEvent() && !ev.isEdit() {
+                        break
+                    }
+                }
+            }
+            if toDecrypt.count >= 25 {
+                break
+            }
+        }
+
+        guard !toDecrypt.isEmpty else { return }
+        session.decryptEvents(toDecrypt, inTimeline: nil) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                for room in roomsToRefresh {
+                    self.cachedLastPreviews.removeValue(forKey: room.roomId)
+                    self.cachedLastSenders.removeValue(forKey: room.roomId)
+                    self.cachedLastEventIds.removeValue(forKey: room.roomId)
+                    if let summary = room.summary, !self.resetSummaryAttempted.contains(room.roomId) {
+                        self.resetSummaryAttempted.insert(room.roomId)
+                        _ = summary.resetLastMessage({}, failure: { _ in }, commit: true)
+                    }
+                }
+                NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+            }
+        }
+    }
+
     func lastMessageInfo(for room: MXRoom) -> RoomLastMessageInfo {
         guard let summary = room.summary else {
             return RoomLastMessageInfo(preview: "", isOutgoing: false, sentState: MXEventSentStateSent, isReadByOther: false)
@@ -768,15 +914,24 @@ final class MatrixService {
             return RoomLastMessageInfo(preview: "Undangan obrolan baru", isOutgoing: false, sentState: MXEventSentStateSent, isReadByOther: false)
         }
 
+        var rawPreview = lastMessagePreview(for: room)
+        if rawPreview.hasPrefix("> ") {
+            rawPreview = stripReplyFallback(from: rawPreview)
+        }
+
         let myUserId = session?.myUserId
         let last = summary.lastMessage
-        let isOutgoing = (last?.sender != nil && last?.sender == myUserId)
+        let resolvedSender = last?.sender ?? cachedLastSenders[room.roomId]
+        let resolvedEventId = last?.eventId ?? cachedLastEventIds[room.roomId]
+        let resolvedTs = last?.originServerTs ?? 0
+
+        let isOutgoing = (resolvedSender != nil && resolvedSender == myUserId)
         let isGroup = !summary.isDirect
 
         var sentState: MXEventSentState = MXEventSentStateSent
         if isOutgoing {
-            if let lastId = last?.eventId,
-               let pending = (room.outgoingMessages() ?? []).first(where: { $0.eventId == lastId }) {
+            if let eid = resolvedEventId,
+               let pending = (room.outgoingMessages() ?? []).first(where: { $0.eventId == eid }) {
                 sentState = pending.sentState
             } else if summary.sentStatus == .sentFailed || summary.sentStatus == .sentFailedDueToUnknownDevices {
                 sentState = MXEventSentStateFailed
@@ -784,29 +939,23 @@ final class MatrixService {
         }
 
         var isReadByOther = false
-        if isOutgoing, let last = last, sentState == MXEventSentStateSent {
-            isReadByOther = last.originServerTs <= (cachedReadTimestamps[room.roomId] ?? 0)
+        if isOutgoing, sentState == MXEventSentStateSent, let eid = resolvedEventId, !eid.isEmpty {
+            isReadByOther = resolvedTs > 0 && resolvedTs <= (cachedReadTimestamps[room.roomId] ?? 0)
             let lastCheck = lastReceiptCheckDates[room.roomId] ?? .distantPast
-            let eventId = last.eventId
-            if Date().timeIntervalSince(lastCheck) > 8 && !eventId.isEmpty {
+            if Date().timeIntervalSince(lastCheck) > 8 {
                 lastReceiptCheckDates[room.roomId] = Date()
-                room.getEventReceipts(eventId, sorted: false) { [weak self] receipts in
+                room.getEventReceipts(eid, sorted: false) { [weak self] receipts in
                     guard let self = self, !receipts.isEmpty else { return }
                     let prev = self.cachedReadTimestamps[room.roomId] ?? 0
-                    if last.originServerTs > prev {
-                        self.cachedReadTimestamps[room.roomId] = last.originServerTs
+                    if resolvedTs > prev {
+                        self.cachedReadTimestamps[room.roomId] = resolvedTs
                         self.scheduleRoomsUpdatedNotification()
                     }
                 }
             }
         }
 
-        var rawPreview = lastMessagePreview(for: room)
-        if rawPreview.hasPrefix("> ") {
-            rawPreview = stripReplyFallback(from: rawPreview)
-        }
-
-        if isGroup && !isOutgoing, let senderId = last?.sender {
+        if isGroup && !isOutgoing, let senderId = resolvedSender {
             let senderName = resolveSenderName(for: senderId, in: room)
             if !senderName.isEmpty && !rawPreview.hasPrefix("\(senderName): ") {
                 rawPreview = "\(senderName): \(rawPreview)"
@@ -884,20 +1033,39 @@ final class MatrixService {
         if let cached = cachedLastPreviews[room.roomId] {
             return cached
         }
-        // Cari pesan terbaru yang sudah tersimpan & terdekripsi di store lokal
+        // Cek outgoing message yang masih pending/gagal
+        if let pending = (room.outgoingMessages() ?? []).last {
+            if let sender = pending.sender { cachedLastSenders[room.roomId] = sender }
+            if let eid = pending.eventId { cachedLastEventIds[room.roomId] = eid }
+            let preview = formatEventPreview(pending)
+            cachedLastPreviews[room.roomId] = preview
+            return preview
+        }
+        // Cari pesan terbaru yang sudah tersimpan di store lokal (terdekripsi maupun terenkripsi)
+        var sawEncrypted = false
+        var encryptedSender: String?
+        var encryptedEventId: String?
         if let enumerator = room.enumeratorForStoredMessages {
             var checked = 0
-            while checked < 15, let event = enumerator.nextEvent {
+            while checked < 20, let event = enumerator.nextEvent {
                 checked += 1
                 let isSupported = (event.eventType == .roomMessage || event.type == kMXEventTypeStringSticker)
                 if isSupported && !event.isRedactedEvent() && !event.isEdit() {
+                    if let sender = event.sender { cachedLastSenders[room.roomId] = sender }
+                    if let eid = event.eventId { cachedLastEventIds[room.roomId] = eid }
                     let preview = formatEventPreview(event)
                     cachedLastPreviews[room.roomId] = preview
                     return preview
+                } else if event.eventType == .roomEncrypted && !event.isRedactedEvent() && !sawEncrypted {
+                    sawEncrypted = true
+                    encryptedSender = event.sender
+                    encryptedEventId = event.eventId
                 }
             }
         }
-        if let last = summary.lastMessage, last.isEncrypted {
+        if sawEncrypted || (summary.lastMessage?.isEncrypted == true) {
+            if let sender = encryptedSender { cachedLastSenders[room.roomId] = sender }
+            if let eid = encryptedEventId { cachedLastEventIds[room.roomId] = eid }
             if !resetSummaryAttempted.contains(room.roomId) {
                 resetSummaryAttempted.insert(room.roomId)
                 _ = summary.resetLastMessage({}, failure: { _ in }, commit: true)

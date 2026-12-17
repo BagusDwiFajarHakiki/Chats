@@ -16,6 +16,7 @@ final class ChatRoomViewController: UIViewController {
 
     private var events: [MXEvent] = []
     private var eventIds = Set<String>()
+    private var eventsById: [String: MXEvent] = [:]
     private var replyTargetEvent: MXEvent?
     private var editTargetEvent: MXEvent?
     private var selectedEventForAction: MXEvent?
@@ -758,6 +759,7 @@ final class ChatRoomViewController: UIViewController {
     private func reloadTimelineFromStart() {
         events.removeAll()
         eventIds.removeAll()
+        eventsById.removeAll()
         if let listener = timelineListener as? MXEventListener {
             liveTimeline?.remove(listener)
         }
@@ -766,10 +768,10 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func setupTimeline() {
-        // Muat dulu pesan yang sudah tersimpan di store lokal agar langsung tampil
+        // Muat dulu pesan terbaru yang sudah tersimpan di store lokal agar cepat tampil tanpa lag
         if let enumerator = room.enumeratorForStoredMessages {
             var scanned = 0
-            while scanned < 200 && events.count < 40, let event = enumerator.nextEvent {
+            while scanned < 80 && events.count < 24, let event = enumerator.nextEvent {
                 appendInitialStoredEvent(event)
                 scanned += 1
             }
@@ -782,9 +784,12 @@ final class ChatRoomViewController: UIViewController {
 
         if !events.isEmpty {
             events.sort { $0.originServerTs < $1.originServerTs }
+            rebuildEventsIndex()
             tableView.reloadData()
             applyInitialScrollPosition()
-            retryDecryptingCurrentEvents()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.retryDecryptingCurrentEvents()
+            }
         } else {
             revealTableViewSmoothly()
         }
@@ -815,7 +820,19 @@ final class ChatRoomViewController: UIViewController {
         if let id = event.eventId, !eventIds.contains(id) {
             eventIds.insert(id)
             events.append(event)
+            eventsById[id] = event
         }
+    }
+
+    private func rebuildEventsIndex() {
+        var map: [String: MXEvent] = [:]
+        map.reserveCapacity(events.count)
+        for ev in events {
+            if let id = ev.eventId {
+                map[id] = ev
+            }
+        }
+        eventsById = map
     }
 
     private func setupAggregationListeners() {
@@ -839,6 +856,9 @@ final class ChatRoomViewController: UIViewController {
            let idx = events.firstIndex(where: { $0.eventId == targetId }) {
             if let edited = events[idx].editedEvent(fromReplacementEvent: replaceEvent) {
                 events[idx] = edited
+                if let eid = edited.eventId {
+                    eventsById[eid] = edited
+                }
             }
             tableView.reloadData()
         } else {
@@ -879,6 +899,7 @@ final class ChatRoomViewController: UIViewController {
             events[existingIdx] = event
             if let id = event.eventId {
                 eventIds.insert(id)
+                eventsById[id] = event
             }
             if existingIdx < tableView.numberOfRows(inSection: 0) {
                 tableView.reloadRows(at: [IndexPath(row: existingIdx, section: 0)], with: .none)
@@ -890,6 +911,7 @@ final class ChatRoomViewController: UIViewController {
 
         if let id = event.eventId {
             eventIds.insert(id)
+            eventsById[id] = event
         }
 
         let prevCount = events.count
@@ -1105,6 +1127,7 @@ final class ChatRoomViewController: UIViewController {
         if !events.contains(where: { $0 === event || (event.eventId != nil && $0.eventId == event.eventId) }) {
             if let id = event.eventId {
                 eventIds.insert(id)
+                eventsById[id] = event
             }
             let prevCount = events.count
             let lastTs = events.last?.originServerTs ?? 0
@@ -1122,8 +1145,9 @@ final class ChatRoomViewController: UIViewController {
     private func handleSendCompletion(localEcho: MXEvent?, initialEchoId: String? = nil, response: MXResponse<String?>) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            if let newId = localEcho?.eventId {
+            if let newId = localEcho?.eventId, let echo = localEcho {
                 self.eventIds.insert(newId)
+                self.eventsById[newId] = echo
                 MatrixService.shared.promoteOutgoingCache(from: initialEchoId, to: newId)
             }
             self.tableView.reloadData()
@@ -1298,11 +1322,9 @@ final class ChatRoomViewController: UIViewController {
         MatrixService.shared.configureUnverifiedDevicePolicy(for: room)
 
         var localEcho: MXEvent?
-        room.sendVoiceMessage(
+        room.sendAudioFile(
             localURL: url,
             mimeType: "audio/mp4",
-            duration: durationMs,
-            samples: nil,
             threadId: nil,
             localEcho: &localEcho
         ) { [weak self] response in
@@ -1414,8 +1436,10 @@ final class ChatRoomViewController: UIViewController {
         present(picker, animated: true)
     }
 
-    private func sendPickedImage(_ image: UIImage) {
-        guard let data = image.jpegData(compressionQuality: 0.78) else { return }
+    private func sendPickedImage(_ rawImage: UIImage) {
+        let image = normalizeCameraImage(rawImage, maxDimension: 1600)
+        let thumb = normalizeCameraImage(rawImage, maxDimension: 240)
+        guard let data = image.jpegData(compressionQuality: 0.80) else { return }
         MatrixService.shared.configureUnverifiedDevicePolicy(for: room)
         var localEcho: MXEvent?
         var initialEchoId: String?
@@ -1423,7 +1447,7 @@ final class ChatRoomViewController: UIViewController {
             data: data,
             size: image.size,
             mimeType: "image/jpeg",
-            thumbnail: nil,
+            thumbnail: thumb,
             blurhash: nil,
             threadId: nil,
             localEcho: &localEcho
@@ -1435,25 +1459,62 @@ final class ChatRoomViewController: UIViewController {
         appendLocalEcho(localEcho)
     }
 
-    private func sendPickedVideo(at url: URL) {
-        MatrixService.shared.configureUnverifiedDevicePolicy(for: room)
-        let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
-        let stableURL = FileManager.default.temporaryDirectory.appendingPathComponent("vid_\(UUID().uuidString).\(ext)")
-        try? FileManager.default.copyItem(at: url, to: stableURL)
-        let activeURL = FileManager.default.fileExists(atPath: stableURL.path) ? stableURL : url
+    private func normalizeCameraImage(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let origSize = image.size
+        let maxSide = max(origSize.width, origSize.height)
+        let scale = maxSide > maxDimension ? (maxDimension / maxSide) : 1.0
+        let targetSize = CGSize(width: floor(origSize.width * scale), height: floor(origSize.height * scale))
+        if image.imageOrientation == .up && scale == 1.0 {
+            return image
+        }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
 
-        let thumb = generateVideoThumbnail(url: activeURL)
+    private func sendPickedVideo(at copiedURL: URL) {
+        MatrixService.shared.configureUnverifiedDevicePolicy(for: room)
+        let thumb = generateVideoThumbnail(url: copiedURL) ?? fallbackVideoThumbnail()
+        let mp4URL = FileManager.default.temporaryDirectory.appendingPathComponent("vid_out_\(UUID().uuidString).mp4")
+        let asset = AVAsset(url: copiedURL)
+
+        if let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality),
+           exporter.supportedFileTypes.contains(.mp4) {
+            exporter.outputURL = mp4URL
+            exporter.outputFileType = .mp4
+            exporter.shouldOptimizeForNetworkUse = true
+            exporter.exportAsynchronously { [weak self] in
+                DispatchQueue.main.async {
+                    let finalURL = (exporter.status == .completed && FileManager.default.fileExists(atPath: mp4URL.path)) ? mp4URL : copiedURL
+                    self?.dispatchSendVideo(url: finalURL, thumb: thumb)
+                }
+            }
+        } else {
+            dispatchSendVideo(url: copiedURL, thumb: thumb)
+        }
+    }
+
+    private func dispatchSendVideo(url: URL, thumb: UIImage) {
         var localEcho: MXEvent?
         var initialEchoId: String?
-        room.sendVideo(localURL: activeURL, thumbnail: thumb, threadId: nil, localEcho: &localEcho) { [weak self] response in
+        room.sendVideo(localURL: url, thumbnail: thumb, threadId: nil, localEcho: &localEcho) { [weak self] response in
             self?.handleSendCompletion(localEcho: localEcho, initialEchoId: initialEchoId, response: response)
         }
         initialEchoId = localEcho?.eventId
-        MatrixService.shared.cacheOutgoingMediaURL(activeURL, forEventId: initialEchoId)
-        if let thumb = thumb {
-            MatrixService.shared.cacheOutgoingImage(thumb, forEventId: initialEchoId)
-        }
+        MatrixService.shared.cacheOutgoingMediaURL(url, forEventId: initialEchoId)
+        MatrixService.shared.cacheOutgoingImage(thumb, forEventId: initialEchoId)
         appendLocalEcho(localEcho)
+    }
+
+    private func fallbackVideoThumbnail() -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 120))
+        return renderer.image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
+        }
     }
 
     private func generateVideoThumbnail(url: URL) -> UIImage? {
@@ -1563,12 +1624,21 @@ extension ChatRoomViewController: UITextViewDelegate {
 
 extension ChatRoomViewController: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        picker.dismiss(animated: true)
         let mediaType = info[.mediaType] as? String
         if mediaType == (kUTTypeMovie as String), let videoURL = info[.mediaURL] as? URL {
-            sendPickedVideo(at: videoURL)
-        } else if let image = info[.originalImage] as? UIImage {
-            sendPickedImage(image)
+            let ext = videoURL.pathExtension.isEmpty ? "mov" : videoURL.pathExtension
+            let copiedURL = FileManager.default.temporaryDirectory.appendingPathComponent("vid_pick_\(UUID().uuidString).\(ext)")
+            try? FileManager.default.copyItem(at: videoURL, to: copiedURL)
+            let activeURL = FileManager.default.fileExists(atPath: copiedURL.path) ? copiedURL : videoURL
+            picker.dismiss(animated: true) { [weak self] in
+                self?.sendPickedVideo(at: activeURL)
+            }
+        } else if let image = (info[.editedImage] as? UIImage) ?? (info[.originalImage] as? UIImage) {
+            picker.dismiss(animated: true) { [weak self] in
+                self?.sendPickedImage(image)
+            }
+        } else {
+            picker.dismiss(animated: true)
         }
     }
 
@@ -1692,7 +1762,7 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
             return nil
         }
 
-        if let target = events.first(where: { $0.eventId == repliedId }) {
+        if let target = eventsById[repliedId] ?? events.first(where: { $0.eventId == repliedId }) {
             let sender = displaySenderName(for: target.sender)
             let preview = quotedPreviewText(for: target)
             return ReplyPreviewInfo(
@@ -1827,6 +1897,19 @@ private enum ChatRoomMessageHelper {
         }
         return true
     }
+
+    static func isImageFilename(_ text: String) -> Bool {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.isEmpty { return true }
+        let exts = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tiff"]
+        if exts.contains(where: { lower.hasSuffix($0) }) && !lower.contains(" ") {
+            return true
+        }
+        if (lower.hasPrefix("ima_") || lower.hasPrefix("img_")) && !lower.contains(" ") {
+            return true
+        }
+        return lower == "image" || lower == "photo" || lower == "foto"
+    }
 }
 
 private final class LoopingVideoView: UIView {
@@ -1938,6 +2021,7 @@ private final class MessageBubbleCell: UITableViewCell {
     private var mediaMode: MediaTapMode = .none
     private var swipeTriggered = false
     private var swipePanGesture: UIPanGestureRecognizer?
+    private let swipeDelegate = SwipePanDelegate()
 
     private enum MediaTapMode {
         case none
@@ -1970,28 +2054,15 @@ private final class MessageBubbleCell: UITableViewCell {
     private func setupGestures() {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipePan(_:)))
         pan.cancelsTouchesInView = false
-        pan.delegate = self
+        swipeDelegate.panGesture = pan
+        swipeDelegate.targetView = contentView
+        pan.delegate = swipeDelegate
         self.swipePanGesture = pan
         contentView.addGestureRecognizer(pan)
 
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.35
         bubbleView.addGestureRecognizer(longPress)
-    }
-
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === swipePanGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer {
-            let v = pan.velocity(in: contentView)
-            return v.x > 80 && abs(v.x) > abs(v.y) * 3.0 && abs(v.y) < 35
-        }
-        return super.gestureRecognizerShouldBegin(gestureRecognizer)
-    }
-
-    override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === swipePanGesture || otherGestureRecognizer === swipePanGesture {
-            return false
-        }
-        return super.gestureRecognizer(gestureRecognizer, shouldRecognizeSimultaneouslyWith: otherGestureRecognizer)
     }
 
     @objc private func handleSwipePan(_ pan: UIPanGestureRecognizer) {
@@ -2512,7 +2583,7 @@ private final class MessageBubbleCell: UITableViewCell {
                 self.messageImageView.image = img
             }
 
-            if !body.isEmpty && !body.lowercased().hasSuffix(".jpg") && !body.lowercased().hasSuffix(".png") && !body.lowercased().hasSuffix(".gif") {
+            if !ChatRoomMessageHelper.isImageFilename(body) {
                 messageLabel.isHidden = false
                 messageLabel.text = body
                 messageLabel.textColor = Theme.primaryText
@@ -2677,6 +2748,25 @@ private final class MessageBubbleCell: UITableViewCell {
 }
 
 // MARK: - Helper Localizer Reply & Preview Gambar
+
+private final class SwipePanDelegate: NSObject, UIGestureRecognizerDelegate {
+    weak var panGesture: UIPanGestureRecognizer?
+    weak var targetView: UIView?
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === panGesture,
+              let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let target = targetView else {
+            return true
+        }
+        let v = pan.velocity(in: target)
+        return v.x > 80 && abs(v.x) > abs(v.y) * 3.0 && abs(v.y) < 35
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return false
+    }
+}
 
 private final class ReplyStringLocalizer: NSObject, MXSendReplyEventStringLocalizerProtocol {
     func senderSentAnImage() -> String { return "mengirim gambar" }
