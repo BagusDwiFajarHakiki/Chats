@@ -9,6 +9,7 @@ jobs:
   build-ipa:
     name: Build Chats
     runs-on: macos-15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -24,7 +25,10 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -33,31 +37,21 @@ jobs:
         id: pods-cache
         uses: actions/cache@v4
         with:
-          path: |
-            Pods
-            ~/Library/Caches/CocoaPods
-            ~/.cocoapods/repos
-          key: ${{ runner.os }}-pods-${{ hashFiles('Podfile') }}
-          restore-keys: |
-            ${{ runner.os }}-pods-
+          path: Pods
+          key: ${{ runner.os }}-pods-v2-${{ hashFiles('Podfile') }}
 
       - name: Install CocoaPods dependencies
         run: |
           pod --version || sudo gem install cocoapods
-          if [ "${{ steps.pods-cache.outputs.cache-hit }}" = "true" ]; then
-            pod install
-          else
-            pod install --repo-update
-          fi
+          pod install
 
       - name: Cache Xcode DerivedData
         uses: actions/cache@v4
         with:
           path: build/DerivedData
-          key: ${{ runner.os }}-derived-${{ hashFiles('Podfile', 'project.yml') }}-${{ github.run_id }}
+          key: ${{ runner.os }}-derived-v2-${{ hashFiles('Podfile', 'project.yml') }}
           restore-keys: |
-            ${{ runner.os }}-derived-${{ hashFiles('Podfile', 'project.yml') }}-
-            ${{ runner.os }}-derived-
+            ${{ runner.os }}-derived-v2-
 
       - name: Build and Archive (Release, arm64)
         run: |
@@ -73,7 +67,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            ENABLE_BITCODE=NO
+            ENABLE_BITCODE=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO
 
       - name: Package Unsigned IPA
         run: |
