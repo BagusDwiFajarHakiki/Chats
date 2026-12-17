@@ -2467,17 +2467,18 @@ private final class MessageBubbleCell: UITableViewCell {
 
         messageLabel.textColor = Theme.primaryText
         messageLabel.numberOfLines = 0
+        messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleMessageLabelTap)))
-        messageLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        messageLabel.setContentCompressionResistancePriority(UILayoutPriority(751), for: .horizontal)
+        messageLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        messageLabel.setContentCompressionResistancePriority(UILayoutPriority(500), for: .horizontal)
         messageLabel.setContentHuggingPriority(.required, for: .vertical)
         messageLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         textRowStack.axis = .horizontal
         textRowStack.spacing = 6
         textRowStack.alignment = .top
-        textRowStack.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        textRowStack.setContentCompressionResistancePriority(UILayoutPriority(751), for: .horizontal)
+        textRowStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textRowStack.setContentCompressionResistancePriority(UILayoutPriority(500), for: .horizontal)
         textRowStack.addArrangedSubview(noticeIconView)
         textRowStack.addArrangedSubview(messageLabel)
 
@@ -2606,7 +2607,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
             bubbleView.topAnchor.constraint(equalTo: dayPillLabel.bottomAnchor, constant: 4),
             bubbleView.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.78),
-            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
+            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 160),
 
             reactionsStack.topAnchor.constraint(equalTo: bubbleView.bottomAnchor, constant: 2),
             reactionsStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),

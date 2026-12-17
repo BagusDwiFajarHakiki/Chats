@@ -503,16 +503,20 @@ final class MatrixService {
         activeSASTransaction = tx
         if tx.state == MXSASTransactionStateVerified {
             refreshCrossSigningState()
-            restoreSavedKeyBackupIfNeeded()
+            restoreSavedKeyBackupIfNeeded(force: true)
             restoreFullKeyBackupIfAvailable(force: true)
             // Secret sharing (SSSS / backup key) dari Beeper sering tiba 1-4 detik setelah SAS selesai
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 self?.refreshCrossSigningState()
+                self?.restoreSavedKeyBackupIfNeeded(force: true)
                 self?.restoreFullKeyBackupIfAvailable(force: true)
+                self?.scheduleRoomsUpdatedNotification()
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
                 self?.refreshCrossSigningState()
+                self?.restoreSavedKeyBackupIfNeeded(force: true)
                 self?.restoreFullKeyBackupIfAvailable(force: true)
+                self?.scheduleRoomsUpdatedNotification()
             }
             _ = session?.crypto?.backup?.forceRefresh(nil, failure: nil)
             cachedLastPreviews.removeAll()
@@ -545,9 +549,35 @@ final class MatrixService {
             return
         }
 
-        cancelActiveVerification()
+        refreshCrossSigningState()
+        configureUnverifiedDevicePolicy()
+
+        if let req = activeVerificationRequest,
+           req.state == MXKeyVerificationRequestStatePending || req.state == MXKeyVerificationRequestStateReady {
+            DispatchQueue.main.async {
+                if req.state == MXKeyVerificationRequestStateReady {
+                    self.scheduleFallbackBeginSAS(for: req, delay: 0.2)
+                }
+                NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+                completion(.success(()))
+            }
+            return
+        }
+        if let tx = activeSASTransaction,
+           tx.state != MXSASTransactionStateVerified,
+           tx.state != MXSASTransactionStateCancelled,
+           tx.state != MXSASTransactionStateCancelledByMe,
+           tx.state != MXSASTransactionStateError {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+                completion(.success(()))
+            }
+            return
+        }
 
         let startRequest: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            self.lastVerificationErrorMessage = nil
             crypto.keyVerificationManager.requestVerificationByToDevice(
                 withUserId: userId,
                 deviceIds: nil,
@@ -570,7 +600,7 @@ final class MatrixService {
             )
         }
 
-        crypto.keyVerificationManager.transactions { existing in
+        crypto.keyVerificationManager.transactions { [weak self] existing in
             let active = existing.filter { tx in
                 if let sas = tx as? MXSASTransaction {
                     return sas.state != MXSASTransactionStateVerified
@@ -581,13 +611,15 @@ final class MatrixService {
                 return true
             }
             if active.isEmpty {
-                DispatchQueue.main.async { startRequest() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { startRequest() }
                 return
             }
             for tx in active {
                 tx.cancel(with: MXTransactionCancelCode.user())
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                self?.activeSASTransaction = nil
+                self?.activeVerificationRequest = nil
                 startRequest()
             }
         }
@@ -708,18 +740,23 @@ final class MatrixService {
 
     private var hasAutoRestoredSavedKey = false
 
-    func restoreSavedKeyBackupIfNeeded() {
-        guard !hasAutoRestoredSavedKey,
+    func restoreSavedKeyBackupIfNeeded(force: Bool = false) {
+        guard (force || !hasAutoRestoredSavedKey),
               let savedKey = CredentialStore.loadRecoveryKey(),
               !savedKey.isEmpty,
               let crypto = session?.crypto else {
             return
         }
         hasAutoRestoredSavedKey = true
+        configureUnverifiedDevicePolicy()
         if crypto.backup?.hasPrivateKeyInCryptoStore == true {
             restoreLatestKeyBackupDirectly(crypto: crypto, secret: savedKey, isRecoveryKey: true)
         } else {
-            restoreBackup(recoveryKeyOrPassphrase: savedKey, isRecoveryKey: true) { _ in }
+            restoreBackup(recoveryKeyOrPassphrase: savedKey, isRecoveryKey: true) { [weak self] result in
+                if case .failure = result {
+                    self?.hasAutoRestoredSavedKey = false
+                }
+            }
         }
     }
 
@@ -752,22 +789,32 @@ final class MatrixService {
 
     func retryDecrypting(events: [MXEvent], in room: MXRoom, timelineId: String?, completion: @escaping () -> Void) {
         guard let session = session else { return }
-        let undecrypted = events.filter { $0.eventType == .roomEncrypted }
+        let undecrypted = events.filter { ev in
+            guard ev.eventType == .roomEncrypted else { return false }
+            if ev.clear != nil { return false }
+            return true
+        }
         guard !undecrypted.isEmpty else { return }
+
+        configureUnverifiedDevicePolicy(for: room)
+        restoreSavedKeyBackupIfNeeded()
 
         session.decryptEvents(undecrypted, inTimeline: timelineId) { [weak self] failed in
             DispatchQueue.main.async {
                 completion()
             }
-            let remaining = failed ?? []
+            let remaining = (failed ?? []).filter { $0.clear == nil }
             guard !remaining.isEmpty, let self = self, let crypto = session.crypto else { return }
 
             let retryRemaining: () -> Void = {
                 session.decryptEvents(remaining, inTimeline: timelineId) { _ in
                     DispatchQueue.main.async {
                         self.cachedLastPreviews.removeValue(forKey: room.roomId)
+                        self.cachedLastSenders.removeValue(forKey: room.roomId)
+                        self.cachedLastEventIds.removeValue(forKey: room.roomId)
                         completion()
                         NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                        NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
                     }
                 }
             }
@@ -794,12 +841,22 @@ final class MatrixService {
             }
 
             var requestedThisBatch = 0
-            for ev in remaining where requestedThisBatch < 6 {
+            for ev in remaining where requestedThisBatch < 12 {
                 let sid = (ev.wireContent?["session_id"] as? String) ?? ev.eventId ?? ""
-                if !sid.isEmpty && !self.reRequestedSessionIds.contains(sid) {
+                guard !sid.isEmpty else { continue }
+                if !self.reRequestedSessionIds.contains(sid) {
                     self.reRequestedSessionIds.insert(sid)
                     requestedThisBatch += 1
-                    crypto.reRequestRoomKey(for: ev)
+                }
+                crypto.reRequestRoomKey(for: ev)
+            }
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                session.decryptEvents(remaining, inTimeline: timelineId) { _ in
+                    DispatchQueue.main.async {
+                        completion()
+                        NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                    }
                 }
             }
         }
