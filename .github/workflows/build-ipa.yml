@@ -24,15 +24,40 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Cache CocoaPods
+        id: pods-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            Pods
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods/repos
+          key: ${{ runner.os }}-pods-${{ hashFiles('Podfile') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
       - name: Install CocoaPods dependencies
         run: |
           pod --version || sudo gem install cocoapods
-          pod install --repo-update
+          if [ "${{ steps.pods-cache.outputs.cache-hit }}" = "true" ]; then
+            pod install
+          else
+            pod install --repo-update
+          fi
+
+      - name: Cache Xcode DerivedData
+        uses: actions/cache@v4
+        with:
+          path: build/DerivedData
+          key: ${{ runner.os }}-derived-${{ hashFiles('Podfile', 'project.yml') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-derived-${{ hashFiles('Podfile', 'project.yml') }}-
+            ${{ runner.os }}-derived-
 
       - name: Build and Archive (Release, arm64)
         run: |
@@ -42,6 +67,7 @@ jobs:
             -scheme Chats \
             -configuration Release \
             -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
             -archivePath build/Chats.xcarchive \
             IPHONEOS_DEPLOYMENT_TARGET=12.0 \
             CODE_SIGNING_ALLOWED=NO \
