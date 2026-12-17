@@ -797,7 +797,9 @@ final class MatrixService {
         guard !undecrypted.isEmpty else { return }
 
         configureUnverifiedDevicePolicy(for: room)
-        restoreSavedKeyBackupIfNeeded()
+        refreshCrossSigningState()
+        restoreSavedKeyBackupIfNeeded(force: true)
+        restoreFullKeyBackupIfAvailable(force: true)
 
         session.decryptEvents(undecrypted, inTimeline: timelineId) { [weak self] failed in
             DispatchQueue.main.async {
@@ -819,43 +821,61 @@ final class MatrixService {
                 }
             }
 
-            if let backup = crypto.backup {
+            let restoreFromBackup: (@escaping () -> Void) -> Void = { done in
+                guard let backup = crypto.backup else { done(); return }
                 _ = backup.version(nil, success: { version in
-                    guard let version = version else { return }
+                    guard let version = version else { done(); return }
                     if backup.hasPrivateKeyInCryptoStore {
                         _ = backup.restore(usingPrivateKeyKeyBackup: version, room: room.roomId, session: nil, success: { _, imported in
                             if imported > 0 { retryRemaining() }
+                            done()
                         }, failure: { _ in
                             if let savedKey = CredentialStore.loadRecoveryKey() {
                                 _ = backup.restore(version, withRecoveryKey: savedKey, room: room.roomId, session: nil, success: { _, imported in
                                     if imported > 0 { retryRemaining() }
-                                }, failure: { _ in })
+                                    done()
+                                }, failure: { _ in done() })
+                            } else {
+                                done()
                             }
                         })
                     } else if let savedKey = CredentialStore.loadRecoveryKey() {
                         _ = backup.restore(version, withRecoveryKey: savedKey, room: room.roomId, session: nil, success: { _, imported in
                             if imported > 0 { retryRemaining() }
-                        }, failure: { _ in })
+                            done()
+                        }, failure: { _ in done() })
+                    } else {
+                        done()
                     }
-                }, failure: { _ in })
+                }, failure: { _ in done() })
             }
 
-            var requestedThisBatch = 0
-            for ev in remaining where requestedThisBatch < 12 {
-                let sid = (ev.wireContent?["session_id"] as? String) ?? ev.eventId ?? ""
-                guard !sid.isEmpty else { continue }
-                if !self.reRequestedSessionIds.contains(sid) {
-                    self.reRequestedSessionIds.insert(sid)
+            restoreFromBackup {
+                var requestedThisBatch = 0
+                for ev in remaining where requestedThisBatch < 20 {
+                    let sid = (ev.wireContent?["session_id"] as? String) ?? ev.eventId ?? ""
+                    guard !sid.isEmpty else { continue }
+                    if !self.reRequestedSessionIds.contains(sid) {
+                        self.reRequestedSessionIds.insert(sid)
+                    }
                     requestedThisBatch += 1
+                    crypto.reRequestRoomKey(for: ev)
                 }
-                crypto.reRequestRoomKey(for: ev)
-            }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                session.decryptEvents(remaining, inTimeline: timelineId) { _ in
-                    DispatchQueue.main.async {
-                        completion()
-                        NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    session.decryptEvents(remaining, inTimeline: timelineId) { _ in
+                        DispatchQueue.main.async {
+                            completion()
+                            NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                        }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                    session.decryptEvents(remaining, inTimeline: timelineId) { _ in
+                        DispatchQueue.main.async {
+                            completion()
+                            NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                        }
                     }
                 }
             }

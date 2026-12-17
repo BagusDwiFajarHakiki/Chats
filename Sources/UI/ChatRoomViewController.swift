@@ -27,6 +27,8 @@ final class ChatRoomViewController: UIViewController {
     private var preservedReplyByEventId: [String: ReplyPreviewInfo] = [:]
     private var latestReadTimestamp: UInt64 = 0
     private var reloadWorkItem: DispatchWorkItem?
+    private var decryptRetryWorkItem: DispatchWorkItem?
+    private var lastDecryptRetryAt: Date = .distantPast
 
     // Audio playback & recording
     private var audioPlayer: AVAudioPlayer?
@@ -96,6 +98,7 @@ final class ChatRoomViewController: UIViewController {
         audioRecorder?.stop()
         recordingTimer?.invalidate()
         reloadWorkItem?.cancel()
+        decryptRetryWorkItem?.cancel()
         floatingDateHideWorkItem?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
@@ -791,12 +794,13 @@ final class ChatRoomViewController: UIViewController {
     @objc private func handleEventsUpdated() {
         DispatchQueue.main.async { [weak self] in
             self?.scheduleTableReload()
+            self?.scheduleDecryptRetryIfNeeded()
         }
     }
 
     @objc private func handleKeysRestored() {
         DispatchQueue.main.async { [weak self] in
-            self?.retryDecryptingCurrentEvents()
+            self?.retryDecryptingCurrentEvents(force: true)
             self?.scheduleTableReload()
         }
     }
@@ -815,6 +819,9 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func setupTimeline() {
+        MatrixService.shared.configureUnverifiedDevicePolicy(for: room)
+        MatrixService.shared.restoreSavedKeyBackupIfNeeded()
+
         // Muat dulu pesan terbaru yang sudah tersimpan di store lokal agar cepat tampil tanpa lag
         if let enumerator = room.enumeratorForStoredMessages {
             var scanned = 0
@@ -836,7 +843,7 @@ final class ChatRoomViewController: UIViewController {
             applyInitialScrollPosition()
             prewarmLinkPreviews(for: Array(events.suffix(12)))
             DispatchQueue.main.async { [weak self] in
-                self?.retryDecryptingCurrentEvents()
+                self?.retryDecryptingCurrentEvents(force: true)
             }
         }
 
@@ -861,6 +868,7 @@ final class ChatRoomViewController: UIViewController {
                 self.loadOlderButton.setTitle(canMore ? "Muat pesan sebelumnya" : "Awal obrolan", for: .normal)
                 self.loadOlderButton.isEnabled = canMore
                 self.refreshReadReceipts()
+                self.retryDecryptingCurrentEvents(force: true)
             }
         }
     }
@@ -947,6 +955,10 @@ final class ChatRoomViewController: UIViewController {
         if let body = event.content?["body"] as? String,
            let url = LinkPreviewService.shared.firstURL(in: body) {
             LinkPreviewService.shared.fetchMetadata(for: url) { _ in }
+        }
+
+        if event.eventType == .roomEncrypted && event.clear == nil {
+            scheduleDecryptRetryIfNeeded()
         }
 
         let incomingTxId = event.unsignedData?.transactionId
@@ -1142,10 +1154,28 @@ final class ChatRoomViewController: UIViewController {
         return min(max(y, minY), maxY)
     }
 
-    private func retryDecryptingCurrentEvents() {
+    private func retryDecryptingCurrentEvents(force: Bool = false) {
+        let hasUndecrypted = events.contains { $0.eventType == .roomEncrypted && $0.clear == nil }
+        guard hasUndecrypted else { return }
+        let now = Date()
+        if !force, now.timeIntervalSince(lastDecryptRetryAt) < 2.0 { return }
+        lastDecryptRetryAt = now
         MatrixService.shared.retryDecrypting(events: events, in: room, timelineId: liveTimeline?.timelineId) { [weak self] in
-            self?.scheduleTableReload()
+            DispatchQueue.main.async {
+                self?.scheduleTableReload()
+            }
         }
+    }
+
+    private func scheduleDecryptRetryIfNeeded() {
+        let hasUndecrypted = events.contains { $0.eventType == .roomEncrypted && $0.clear == nil }
+        guard hasUndecrypted else { return }
+        decryptRetryWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.retryDecryptingCurrentEvents()
+        }
+        decryptRetryWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: item)
     }
 
     private func refreshReadReceipts() {
@@ -2470,15 +2500,16 @@ private final class MessageBubbleCell: UITableViewCell {
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleMessageLabelTap)))
         messageLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        messageLabel.setContentCompressionResistancePriority(UILayoutPriority(500), for: .horizontal)
+        messageLabel.setContentCompressionResistancePriority(UILayoutPriority(1000), for: .horizontal)
         messageLabel.setContentHuggingPriority(.required, for: .vertical)
         messageLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         textRowStack.axis = .horizontal
         textRowStack.spacing = 6
         textRowStack.alignment = .top
+        textRowStack.distribution = .fill
         textRowStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        textRowStack.setContentCompressionResistancePriority(UILayoutPriority(500), for: .horizontal)
+        textRowStack.setContentCompressionResistancePriority(UILayoutPriority(1000), for: .horizontal)
         textRowStack.addArrangedSubview(noticeIconView)
         textRowStack.addArrangedSubview(messageLabel)
 
@@ -2606,8 +2637,8 @@ private final class MessageBubbleCell: UITableViewCell {
             swipeReplyIndicator.heightAnchor.constraint(equalToConstant: 20),
 
             bubbleView.topAnchor.constraint(equalTo: dayPillLabel.bottomAnchor, constant: 4),
-            bubbleView.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.78),
-            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 160),
+            bubbleView.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.80),
+            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
 
             reactionsStack.topAnchor.constraint(equalTo: bubbleView.bottomAnchor, constant: 2),
             reactionsStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
@@ -2755,11 +2786,11 @@ private final class MessageBubbleCell: UITableViewCell {
             if event.decryptionError != nil {
                 noticeIconView.image = IconFactory.lock(size: 15, color: Theme.secondaryText)
                 noticeIconView.tintColor = Theme.secondaryText
-                messageLabel.text = "Pesan terenkripsi (verifikasi / Recovery Key di Pengaturan)"
+                messageLabel.text = "Pesan terenkripsi. Menunggu kunci/sinkronisasi. Pastikan verifikasi & Recovery Key aktif, lalu buka ulang chat ini."
             } else {
                 noticeIconView.image = IconFactory.clock(size: 15, color: Theme.secondaryText)
                 noticeIconView.tintColor = Theme.secondaryText
-                messageLabel.text = "Mendekripsi pesan..."
+                messageLabel.text = "Mendekripsi pesan…"
             }
         } else {
             configureDecryptedContent(event, isPlayingAudio: isPlayingAudio, senderName: senderName)
@@ -2915,27 +2946,52 @@ private final class MessageBubbleCell: UITableViewCell {
                 return
             }
 
+            mediaMode = .video
             mediaActionButton.isHidden = false
             mediaButtonHeightConstraint?.constant = 38
             mediaButtonHeightConstraint?.isActive = true
+
+            messageImageView.isHidden = false
+            messageImageView.image = nil
+            messageImageView.contentMode = .scaleAspectFill
+            messageImageView.backgroundColor = UIColor(white: 0.90, alpha: 1)
+            imageHeightConstraint?.constant = 170
+            imageWidthConstraint?.constant = 215
+            imageHeightConstraint?.isActive = true
+            imageWidthConstraint?.isActive = true
+
+            let expectedId = event.eventId
+            MatrixService.shared.loadImage(for: event) { [weak self] img in
+                guard let self = self, self.currentEventId == expectedId, let img = img else { return }
+                self.loadedImage = img
+                self.messageImageView.image = img
+            }
+
             if isViewOnce && viewOnceOpened {
                 mediaMode = .none
                 mediaActionButton.setImage(IconFactory.eye(visible: false, size: 17, color: Theme.waTealGreen), for: .normal)
                 mediaActionButton.tintColor = Theme.waTealGreen
                 mediaActionButton.setTitle("Video sekali lihat (Sudah dibuka)", for: .normal)
             } else {
-                mediaMode = .video
                 let durMs = (info?["duration"] as? Int) ?? 0
                 let secs = max(1, durMs / 1000)
                 let durStr = durMs > 0 ? String(format: " (%d:%02d)", secs / 60, secs % 60) : ""
-                let iconImg = isViewOnce ? IconFactory.eye(visible: true, size: 17, color: Theme.waTealGreen) : IconFactory.video(size: 17, color: Theme.waTealGreen)
+                let iconImg = isViewOnce ? IconFactory.eye(visible: true, size: 17, color: Theme.waTealGreen) : IconFactory.play(size: 16, color: Theme.waTealGreen)
                 mediaActionButton.setImage(iconImg, for: .normal)
                 mediaActionButton.tintColor = Theme.waTealGreen
                 let prefix = isViewOnce ? "Video sekali lihat" : "Putar Video"
                 mediaActionButton.setTitle("\(prefix)\(durStr)", for: .normal)
             }
-            textRowStack.isHidden = true
-            messageLabel.isHidden = true
+
+            let caption = ChatRoomMessageHelper.stripReplyFallback(from: rawBody)
+            if !caption.isEmpty && !ChatRoomMessageHelper.isImageFilename(caption) && caption.lowercased() != "video" {
+                textRowStack.isHidden = false
+                messageLabel.isHidden = false
+                applyFormattedText(caption)
+            } else {
+                textRowStack.isHidden = true
+                messageLabel.isHidden = true
+            }
             return
         }
 
@@ -2963,6 +3019,22 @@ private final class MessageBubbleCell: UITableViewCell {
         if ChatRoomMessageHelper.isPureShortEmoji(body) {
             messageLabel.font = UIFont.systemFont(ofSize: 34)
             messageLabel.text = body
+            return
+        }
+
+        let lowerBody = body.lowercased()
+        let looksLikeWhatsappMediaError = (lowerBody.contains("whatsapp.com") && (lowerBody.contains("media") || lowerBody.contains("unduh") || lowerBody.contains("download")))
+            || lowerBody.contains("faq.whatsapp.com")
+        if looksLikeWhatsappMediaError {
+            noticeIconView.isHidden = false
+            noticeIconView.image = IconFactory.warning(size: 15, color: Theme.warningText)
+            noticeIconView.tintColor = Theme.warningText
+            messageLabel.textColor = Theme.secondaryText
+            messageLabel.text = "Media dari WhatsApp tidak tersedia di bridge. Buka chat di Beeper/WhatsApp sumber, lalu sinkronkan lagi."
+            detectedURL = LinkPreviewService.shared.firstURL(in: body)
+            if detectedURL != nil {
+                messageLabel.isUserInteractionEnabled = true
+            }
             return
         }
 
