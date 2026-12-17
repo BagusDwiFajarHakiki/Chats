@@ -1,4 +1,5 @@
 import UIKit
+import ImageIO
 import MatrixSDK
 import SDWebImage
 
@@ -29,11 +30,13 @@ final class MatrixService {
 
     private var observers: [NSObjectProtocol] = []
     private let imageCache = NSCache<NSString, UIImage>()
+    private var avatarCache: [String: UIImage] = [:]
     private let mediaURLCache = NSCache<NSString, NSURL>()
     private var resolvedAvatarUrls: [String: String] = [:]
     private var resolvedUserAvatarUrls: [String: String] = [:]
     private var cachedUserDisplayNames: [String: String] = [:]
     private var cachedRoomDisplayNames: [String: String] = [:]
+    private var cachedRoomStates: [String: MXRoomState] = [:]
     private var reRequestedSessionIds = Set<String>()
     private var loadedStateRooms = Set<String>()
     private var failedAvatarUsers = Set<String>()
@@ -221,6 +224,7 @@ final class MatrixService {
             configureUnverifiedDevicePolicy()
             ChatPreferences.shared.syncFromServerAccountData(session)
             ChatPreferences.shared.syncPushRulesUpdated(session)
+            restoreSavedKeyBackupIfNeeded()
             decryptLatestRoomPreviewsIfNeeded()
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
             NotificationCenter.default.post(name: .matrixSessionStateChanged, object: nil)
@@ -252,6 +256,7 @@ final class MatrixService {
         fileStore?.deleteAllData()
         fileStore = nil
         imageCache.removeAllObjects()
+        avatarCache.removeAll()
         mediaURLCache.removeAllObjects()
         if let creds = saved {
             startSession(with: creds, completion: completion)
@@ -265,11 +270,13 @@ final class MatrixService {
         CredentialStore.delete()
         ChatPreferences.shared.clearAll()
         imageCache.removeAllObjects()
+        avatarCache.removeAll()
         mediaURLCache.removeAllObjects()
         resolvedAvatarUrls.removeAll()
         resolvedUserAvatarUrls.removeAll()
         cachedUserDisplayNames.removeAll()
         cachedRoomDisplayNames.removeAll()
+        cachedRoomStates.removeAll()
         reRequestedSessionIds.removeAll()
         loadedStateRooms.removeAll()
         failedAvatarUsers.removeAll()
@@ -378,16 +385,9 @@ final class MatrixService {
         guard request.state == MXKeyVerificationRequestStatePending else { return }
         activeVerificationRequest = request
         lastVerificationErrorMessage = nil
-        request.accept(withMethods: [MXKeyVerificationMethodSAS], success: { [weak self] in
+        request.accept(withMethods: [MXKeyVerificationMethodSAS], success: {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
-            }
-            // Beri kesempatan inisiator (Beeper) mengirim start; jika belum ada transaksi, mulai dari sisi kita
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                guard let self = self,
-                      self.activeSASTransaction == nil,
-                      request.state == MXKeyVerificationRequestStateReady else { return }
-                self.beginSAS(from: request)
             }
         }, failure: { [weak self] error in
             DispatchQueue.main.async {
@@ -403,7 +403,13 @@ final class MatrixService {
         switch request.state {
         case MXKeyVerificationRequestStateReady:
             if activeSASTransaction == nil && request.isFromMyDevice {
-                beginSAS(from: request)
+                // Tunggu sejenak agar tidak bentrok jika partner mengirim start duluan
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self = self,
+                          self.activeSASTransaction == nil,
+                          request.state == MXKeyVerificationRequestStateReady else { return }
+                    self.beginSAS(from: request)
+                }
             }
             NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
         case MXKeyVerificationRequestStateCancelled, MXKeyVerificationRequestStateCancelledByMe:
@@ -572,6 +578,23 @@ final class MatrixService {
         restoreFromServerKeyBackup(crypto: crypto, secret: trimmedSecret, isRecoveryKey: isRecoveryKey, fallbackError: nil, completion: completion)
     }
 
+    private var hasAutoRestoredSavedKey = false
+
+    func restoreSavedKeyBackupIfNeeded() {
+        guard !hasAutoRestoredSavedKey,
+              let savedKey = CredentialStore.loadRecoveryKey(),
+              !savedKey.isEmpty,
+              let crypto = session?.crypto else {
+            return
+        }
+        hasAutoRestoredSavedKey = true
+        if crypto.backup?.hasPrivateKeyInCryptoStore == true {
+            restoreLatestKeyBackupDirectly(crypto: crypto, secret: savedKey, isRecoveryKey: true)
+        } else {
+            restoreBackup(recoveryKeyOrPassphrase: savedKey, isRecoveryKey: true) { _ in }
+        }
+    }
+
     private func restoreLatestKeyBackupDirectly(crypto: MXCrypto, secret: String, isRecoveryKey: Bool) {
         guard let backup = crypto.backup else { return }
         _ = backup.version(nil, success: { [weak self] version in
@@ -580,12 +603,17 @@ final class MatrixService {
                 DispatchQueue.main.async {
                     self?.cachedLastPreviews.removeAll()
                     self?.resetSummaryAttempted.removeAll()
+                    self?.previewDecryptAttempted.removeAll()
                     NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
                     NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                 }
             }
             if backup.hasPrivateKeyInCryptoStore {
-                _ = backup.restore(usingPrivateKeyKeyBackup: version, room: nil, session: nil, success: onRestored, failure: { _ in })
+                _ = backup.restore(usingPrivateKeyKeyBackup: version, room: nil, session: nil, success: onRestored, failure: { _ in
+                    if isRecoveryKey {
+                        _ = backup.restore(version, withRecoveryKey: secret, room: nil, session: nil, success: onRestored, failure: { _ in })
+                    }
+                })
             } else if isRecoveryKey {
                 _ = backup.restore(version, withRecoveryKey: secret, room: nil, session: nil, success: onRestored, failure: { _ in })
             } else {
@@ -606,19 +634,34 @@ final class MatrixService {
             let remaining = failed ?? []
             guard !remaining.isEmpty, let self = self, let crypto = session.crypto else { return }
 
-            if let backup = crypto.backup, backup.hasPrivateKeyInCryptoStore {
+            let retryRemaining: () -> Void = {
+                session.decryptEvents(remaining, inTimeline: timelineId) { _ in
+                    DispatchQueue.main.async {
+                        self.cachedLastPreviews.removeValue(forKey: room.roomId)
+                        completion()
+                        NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                    }
+                }
+            }
+
+            if let backup = crypto.backup {
                 _ = backup.version(nil, success: { version in
                     guard let version = version else { return }
-                    _ = backup.restore(usingPrivateKeyKeyBackup: version, room: room.roomId, session: nil, success: { _, imported in
-                        guard imported > 0 else { return }
-                        session.decryptEvents(remaining, inTimeline: timelineId) { _ in
-                            DispatchQueue.main.async {
-                                self.cachedLastPreviews.removeValue(forKey: room.roomId)
-                                completion()
-                                NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                    if backup.hasPrivateKeyInCryptoStore {
+                        _ = backup.restore(usingPrivateKeyKeyBackup: version, room: room.roomId, session: nil, success: { _, imported in
+                            if imported > 0 { retryRemaining() }
+                        }, failure: { _ in
+                            if let savedKey = CredentialStore.loadRecoveryKey() {
+                                _ = backup.restore(version, withRecoveryKey: savedKey, room: room.roomId, session: nil, success: { _, imported in
+                                    if imported > 0 { retryRemaining() }
+                                }, failure: { _ in })
                             }
-                        }
-                    }, failure: { _ in })
+                        })
+                    } else if let savedKey = CredentialStore.loadRecoveryKey() {
+                        _ = backup.restore(version, withRecoveryKey: savedKey, room: room.roomId, session: nil, success: { _, imported in
+                            if imported > 0 { retryRemaining() }
+                        }, failure: { _ in })
+                    }
                 }, failure: { _ in })
             }
 
@@ -775,35 +818,67 @@ final class MatrixService {
         return rawName.isEmpty ? room.roomId : rawName
     }
 
+    func cacheRoomState(_ state: MXRoomState?, forRoomId roomId: String) {
+        guard let state = state else { return }
+        cachedRoomStates[roomId] = state
+        for member in (state.members.members ?? []) {
+            guard let uid = member.userId else { continue }
+            if let name = member.displayname, !name.isEmpty {
+                cachedUserDisplayNames[uid] = stripMXIDDisambiguation(name)
+            }
+            if let av = member.avatarUrl, !av.isEmpty {
+                resolvedUserAvatarUrls[uid] = av
+            }
+        }
+    }
+
+    func isGroupRoom(_ room: MXRoom, roomState: MXRoomState? = nil) -> Bool {
+        guard let summary = room.summary else { return false }
+        let state = roomState ?? cachedRoomStates[room.roomId]
+        if let state = state {
+            cachedRoomStates[room.roomId] = state
+            let myId = session?.myUserId
+            let nonBotOthers = (state.members.joinedMembers ?? []).filter {
+                guard let uid = $0.userId else { return false }
+                return uid != myId && !isBridgeBotUserId(uid)
+            }
+            if nonBotOthers.count >= 2 {
+                return true
+            }
+            if nonBotOthers.count == 1 {
+                return false
+            }
+        }
+        if !summary.isDirect {
+            return true
+        }
+        return summary.membersCount.joined > 3
+    }
+
     private func loadRoomMembersAndTitle(for room: MXRoom) {
         guard !loadedStateRooms.contains(room.roomId) else { return }
         loadedStateRooms.insert(room.roomId)
         let myId = session?.myUserId
         room.state { [weak self] state in
             guard let self = self, let state = state else { return }
+            self.cacheRoomState(state, forRoomId: room.roomId)
             var changed = false
             if let stateName = state.name?.trimmingCharacters(in: .whitespacesAndNewlines),
                !stateName.isEmpty,
                !self.isBridgeBotName(stateName) {
-                self.cachedRoomDisplayNames[room.roomId] = stateName
+                self.cachedRoomDisplayNames[room.roomId] = self.stripMXIDDisambiguation(stateName)
                 changed = true
             }
 
             for member in (state.members.members ?? []) {
                 guard let uid = member.userId else { continue }
-                if let name = member.displayname, !name.isEmpty {
-                    self.cachedUserDisplayNames[uid] = name
-                }
-                if let av = member.avatarUrl, !av.isEmpty {
-                    self.resolvedUserAvatarUrls[uid] = av
-                }
                 if !changed,
                    uid != myId,
                    !self.isBridgeBotUserId(uid),
                    let name = member.displayname?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !name.isEmpty,
                    !self.isBridgeBotName(name) {
-                    self.cachedRoomDisplayNames[room.roomId] = name
+                    self.cachedRoomDisplayNames[room.roomId] = self.stripMXIDDisambiguation(name)
                     changed = true
                 }
             }
@@ -921,12 +996,18 @@ final class MatrixService {
 
         let myUserId = session?.myUserId
         let last = summary.lastMessage
-        let resolvedSender = last?.sender ?? cachedLastSenders[room.roomId]
-        let resolvedEventId = last?.eventId ?? cachedLastEventIds[room.roomId]
+        let rawLastSender = last?.sender
+        let resolvedSender = ((rawLastSender?.isEmpty == false) ? rawLastSender : nil) ?? cachedLastSenders[room.roomId]
+        let resolvedEventId = ((last?.eventId.isEmpty == false) ? last?.eventId : nil) ?? cachedLastEventIds[room.roomId]
         let resolvedTs = last?.originServerTs ?? 0
 
-        let isOutgoing = (resolvedSender != nil && resolvedSender == myUserId)
-        let isGroup = !summary.isDirect
+        let hasPendingOutgoing = !(room.outgoingMessages() ?? []).isEmpty
+        let isOutgoing = (resolvedSender != nil && myUserId != nil && resolvedSender?.lowercased() == myUserId?.lowercased())
+            || (hasPendingOutgoing && resolvedSender == nil)
+        let isGroup = isGroupRoom(room)
+        if isGroup && !loadedStateRooms.contains(room.roomId) {
+            loadRoomMembersAndTitle(for: room)
+        }
 
         var sentState: MXEventSentState = MXEventSentStateSent
         if isOutgoing {
@@ -970,39 +1051,63 @@ final class MatrixService {
         )
     }
 
-    private func resolveSenderName(for userId: String, in room: MXRoom) -> String {
-        if let cached = cachedUserDisplayNames[userId], !cached.isEmpty {
-            return cached
+    func stripMXIDDisambiguation(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let idx = text.range(of: " (@") {
+            text = String(text[..<idx.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let user = session?.user(withUserId: userId), let name = user.displayname, !name.isEmpty {
-            cachedUserDisplayNames[userId] = name
-            return name
+        return text
+    }
+
+    func cleanDisplayName(for userId: String?, in room: MXRoom? = nil, roomState: MXRoomState? = nil) -> String {
+        guard let userId = userId?.trimmingCharacters(in: .whitespacesAndNewlines), !userId.isEmpty else {
+            return "Pengguna"
         }
-        if !loadedStateRooms.contains(room.roomId) {
-            loadedStateRooms.insert(room.roomId)
-            room.state { [weak self] state in
-                guard let self = self, let members = state?.members.members else { return }
-                for member in members {
-                    if let uid = member.userId {
-                        if let name = member.displayname, !name.isEmpty {
-                            self.cachedUserDisplayNames[uid] = name
-                        }
-                        if let av = member.avatarUrl, !av.isEmpty {
-                            self.resolvedUserAvatarUrls[uid] = av
-                        }
-                    }
+        let state = roomState ?? (room != nil ? cachedRoomStates[room!.roomId] : nil)
+        if let memberName = state?.members.member(withUserId: userId)?.displayname, !memberName.isEmpty {
+            let cleaned = stripMXIDDisambiguation(memberName)
+            if !cleaned.isEmpty && !cleaned.hasPrefix("@") {
+                cachedUserDisplayNames[userId] = cleaned
+                return cleaned
+            }
+        }
+        if let cached = cachedUserDisplayNames[userId], !cached.isEmpty, !cached.hasPrefix("@") {
+            return stripMXIDDisambiguation(cached)
+        }
+        if let userName = session?.user(withUserId: userId)?.displayname, !userName.isEmpty {
+            let cleaned = stripMXIDDisambiguation(userName)
+            if !cleaned.isEmpty && !cleaned.hasPrefix("@") {
+                cachedUserDisplayNames[userId] = cleaned
+                return cleaned
+            }
+        }
+        if let myId = session?.myUserId, userId.lowercased() == myId.lowercased() {
+            if let myName = session?.myUser?.displayname, !myName.isEmpty {
+                let cleaned = stripMXIDDisambiguation(myName)
+                if !cleaned.isEmpty && !cleaned.hasPrefix("@") {
+                    return cleaned
                 }
-                self.scheduleRoomsUpdatedNotification()
             }
+            return "Anda"
         }
-        if userId.hasPrefix("@") {
-            let trimmed = String(userId.dropFirst())
-            if let colonIdx = trimmed.firstIndex(of: ":") {
-                return String(trimmed[..<colonIdx])
-            }
-            return trimmed
+        if let room = room, !loadedStateRooms.contains(room.roomId) {
+            loadRoomMembersAndTitle(for: room)
         }
-        return userId
+        var fallback = stripMXIDDisambiguation(userId)
+        if fallback.hasPrefix("@") {
+            fallback = String(fallback.dropFirst())
+        }
+        if let colonIdx = fallback.firstIndex(of: ":") {
+            fallback = String(fallback[..<colonIdx])
+        }
+        if fallback.lowercased().hasPrefix("whatsapp_") {
+            fallback = String(fallback.dropFirst("whatsapp_".count))
+        }
+        return fallback.isEmpty ? "Pengguna" : fallback
+    }
+
+    private func resolveSenderName(for userId: String, in room: MXRoom) -> String {
+        return cleanDisplayName(for: userId, in: room, roomState: cachedRoomStates[room.roomId])
     }
 
     private func stripReplyFallback(from text: String) -> String {
@@ -1023,6 +1128,12 @@ final class MatrixService {
             return "Undangan obrolan baru"
         }
         if let last = summary.lastMessage {
+            if !last.sender.isEmpty {
+                cachedLastSenders[room.roomId] = last.sender
+            }
+            if !last.eventId.isEmpty {
+                cachedLastEventIds[room.roomId] = last.eventId
+            }
             if let text = last.text, !text.isEmpty {
                 return text
             }
@@ -1182,12 +1293,12 @@ final class MatrixService {
 
     func cachedUserAvatar(for userId: String) -> UIImage? {
         if let mxc = resolvedUserAvatarUrls[userId],
-           let img = imageCache.object(forKey: ("avatar_" + mxc) as NSString) {
+           let img = avatarCache["avatar_" + mxc] {
             return img
         }
         if let userAvatar = session?.user(withUserId: userId)?.avatarUrl, !userAvatar.isEmpty {
             resolvedUserAvatarUrls[userId] = userAvatar
-            if let img = imageCache.object(forKey: ("avatar_" + userAvatar) as NSString) {
+            if let img = avatarCache["avatar_" + userAvatar] {
                 return img
             }
         }
@@ -1236,11 +1347,11 @@ final class MatrixService {
 
     func cachedAvatar(for room: MXRoom) -> UIImage? {
         if let mxcUrl = room.summary?.avatar, !mxcUrl.isEmpty,
-           let img = imageCache.object(forKey: ("avatar_" + mxcUrl) as NSString) {
+           let img = avatarCache["avatar_" + mxcUrl] {
             return img
         }
         if let resolved = resolvedAvatarUrls[room.roomId],
-           let img = imageCache.object(forKey: ("avatar_" + resolved) as NSString) {
+           let img = avatarCache["avatar_" + resolved] {
             return img
         }
         return nil
@@ -1293,9 +1404,22 @@ final class MatrixService {
     }
 
     private func downloadAvatar(from mxcUrl: String, roomId: String, completion: @escaping (UIImage?) -> Void) {
-        let cacheKey = ("avatar_" + mxcUrl) as NSString
-        if let cached = imageCache.object(forKey: cacheKey) {
+        let cacheKey = "avatar_" + mxcUrl
+        if let cached = avatarCache[cacheKey] {
             completion(cached)
+            return
+        }
+        let diskPath: String? = MXMediaManager.cachePath(forMatrixContentURI: mxcUrl, andType: "image/jpeg", inFolder: "ChatsAvatars")
+        if let path = diskPath, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let image = MatrixService.downsampledAvatar(atPath: path, maxPixelSize: 110) ?? UIImage(contentsOfFile: path)
+                DispatchQueue.main.async {
+                    if let image = image {
+                        self.storeAvatarInCache(image, key: cacheKey)
+                    }
+                    completion(image)
+                }
+            }
             return
         }
         guard let mediaManager = session?.mediaManager else {
@@ -1312,10 +1436,10 @@ final class MatrixService {
                     return
                 }
                 DispatchQueue.global(qos: .utility).async {
-                    let image = UIImage(contentsOfFile: path)
+                    let image = MatrixService.downsampledAvatar(atPath: path, maxPixelSize: 110) ?? UIImage(contentsOfFile: path)
                     DispatchQueue.main.async {
                         if let image = image {
-                            self?.imageCache.setObject(image, forKey: cacheKey)
+                            self?.storeAvatarInCache(image, key: cacheKey)
                         }
                         completion(image)
                     }
@@ -1325,6 +1449,30 @@ final class MatrixService {
                 DispatchQueue.main.async { completion(nil) }
             }
         )
+    }
+
+    private func storeAvatarInCache(_ image: UIImage, key: String) {
+        if avatarCache.count >= 160 {
+            // Hapus sebagian kecil saja jika sudah melebihi batas agar memori tetap ringan
+            for k in avatarCache.keys.prefix(30) {
+                avatarCache.removeValue(forKey: k)
+            }
+        }
+        avatarCache[key] = image
+    }
+
+    private static func downsampledAvatar(atPath path: String, maxPixelSize: CGFloat) -> UIImage? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        let opts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url, opts) else { return nil }
+        let thumbOpts = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ] as CFDictionary
+        guard let cgImg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts) else { return nil }
+        return UIImage(cgImage: cgImg)
     }
 
     func cacheOutgoingImage(_ image: UIImage, forEventId eventId: String?) {

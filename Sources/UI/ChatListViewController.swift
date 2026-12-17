@@ -36,7 +36,7 @@ final class ChatListViewController: UIViewController {
         }
         if needsReloadWhenVisible || activeRooms.isEmpty {
             needsReloadWhenVisible = false
-            reloadRooms()
+            applyRoomsUpdate(animated: !activeRooms.isEmpty)
         } else {
             updateSyncTitle()
             updateVerificationBanner()
@@ -842,6 +842,8 @@ final class ChatListCell: UITableViewCell {
 
         statusIconView.contentMode = .scaleAspectFit
         statusIconView.isHidden = true
+        statusIconView.setContentHuggingPriority(.required, for: .horizontal)
+        statusIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
         statusIconView.translatesAutoresizingMaskIntoConstraints = false
         statusIconView.widthAnchor.constraint(equalToConstant: 16).isActive = true
         statusIconView.heightAnchor.constraint(equalToConstant: 12).isActive = true
@@ -942,6 +944,7 @@ final class ChatListCell: UITableViewCell {
         nameLabel.font = UIFont.systemFont(ofSize: scale.listTitleFontSize, weight: .semibold)
         messageLabel.font = UIFont.systemFont(ofSize: scale.listSubtitleFontSize)
 
+        let isSameRoom = (currentRoomId == room.roomId)
         nameLabel.text = name
         currentRoomId = room.roomId
         avatarView.backgroundColor = Theme.avatarColor(for: room.roomId)
@@ -950,11 +953,15 @@ final class ChatListCell: UITableViewCell {
         if let cached = MatrixService.shared.cachedAvatar(for: room) {
             avatarImageView.image = cached
         } else {
-            avatarImageView.image = nil
+            if !isSameRoom {
+                avatarImageView.image = nil
+            }
             let expectedRoomId = room.roomId
             MatrixService.shared.loadAvatar(for: room) { [weak self] img in
                 guard let self = self, self.currentRoomId == expectedRoomId else { return }
-                self.avatarImageView.image = img
+                if let img = img {
+                    self.avatarImageView.image = img
+                }
             }
         }
 

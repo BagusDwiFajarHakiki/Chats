@@ -24,7 +24,7 @@ final class ChatRoomViewController: UIViewController {
     private var hasAppliedInitialScroll = false
     private let initialUnreadCount: Int
     private let initialReadMarkerEventId: String?
-    private var latestReadTimestamp: UInt64 = 0
+    private var preservedReplyByEventId: [String: ReplyPreviewInfo] = [:]
     private var reloadWorkItem: DispatchWorkItem?
 
     // Audio playback & recording
@@ -798,6 +798,7 @@ final class ChatRoomViewController: UIViewController {
             guard let self = self, let timeline = timeline else { return }
             self.liveTimeline = timeline
             self.roomState = timeline.state
+            MatrixService.shared.cacheRoomState(timeline.state, forRoomId: self.room.roomId)
             timeline.resetPagination()
 
             self.timelineListener = timeline.listenToEvents([.roomMessage, .roomEncrypted, .roomRedaction, .custom(kMXEventTypeStringSticker)]) { [weak self] event, direction, state in
@@ -854,7 +855,11 @@ final class ChatRoomViewController: UIViewController {
     private func applyEditReplacement(_ replaceEvent: MXEvent) {
         if let targetId = replaceEvent.relatesTo?.eventId,
            let idx = events.firstIndex(where: { $0.eventId == targetId }) {
-            if let edited = events[idx].editedEvent(fromReplacementEvent: replaceEvent) {
+            let preEditEvent = events[idx]
+            if preservedReplyByEventId[targetId] == nil, let existingReply = buildReplyInfo(for: preEditEvent) {
+                preservedReplyByEventId[targetId] = existingReply
+            }
+            if let edited = preEditEvent.editedEvent(fromReplacementEvent: replaceEvent) {
                 events[idx] = edited
                 if let eid = edited.eventId {
                     eventsById[eid] = edited
@@ -1173,8 +1178,9 @@ final class ChatRoomViewController: UIViewController {
         editTargetEvent = nil
         replyTargetEvent = event
         let senderName = displaySenderName(for: event.sender)
-        let body = (event.content?["body"] as? String) ?? "Pesan"
-        contextLabel.text = "Balas \(senderName): \(body)"
+        let rawBody = (event.content?["body"] as? String) ?? "Pesan"
+        let cleanBody = ChatRoomMessageHelper.stripReplyFallback(from: rawBody)
+        contextLabel.text = "Balas \(senderName): \(cleanBody)"
         contextBarHeightConstraint?.constant = 48
         UIView.animate(withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.84, initialSpringVelocity: 0.5, options: [.curveEaseOut]) {
             self.view.layoutIfNeeded()
@@ -1185,10 +1191,14 @@ final class ChatRoomViewController: UIViewController {
     private func setEditTarget(_ event: MXEvent) {
         replyTargetEvent = nil
         editTargetEvent = event
-        let body = (event.content?["body"] as? String) ?? ""
+        if let eid = event.eventId, preservedReplyByEventId[eid] == nil, let replyInfo = buildReplyInfo(for: event) {
+            preservedReplyByEventId[eid] = replyInfo
+        }
+        let rawBody = (event.content?["body"] as? String) ?? ""
+        let cleanBody = ChatRoomMessageHelper.stripReplyFallback(from: rawBody)
         contextLabel.text = "Mengedit pesan"
         contextBarHeightConstraint?.constant = 44
-        textView.text = body
+        textView.text = cleanBody
         updateTextViewHeight()
         updateActionButtonAppearance()
         UIView.animate(withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.84, initialSpringVelocity: 0.5, options: [.curveEaseOut]) {
@@ -1564,17 +1574,50 @@ final class ChatRoomViewController: UIViewController {
         let alert = UIAlertController(title: "Hapus Pesan?", message: "Pesan akan dihapus dari obrolan ini.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Batal", style: .cancel))
         alert.addAction(UIAlertAction(title: "Hapus", style: .destructive) { [weak self] _ in
-            self?.room.redactEvent(eventId, reason: nil) { _ in }
+            guard let self = self else { return }
+            if event.sentState != MXEventSentStateSent {
+                self.room.cancelSendingOperation(eventId)
+                self.room.removePendingLocalEcho(eventId)
+                if let idx = self.events.firstIndex(where: { $0.eventId == eventId || $0 === event }) {
+                    self.events.remove(at: idx)
+                    self.eventIds.remove(eventId)
+                    self.eventsById.removeValue(forKey: eventId)
+                    if idx < self.tableView.numberOfRows(inSection: 0) {
+                        self.tableView.deleteRows(at: [IndexPath(row: idx, section: 0)], with: .fade)
+                    } else {
+                        self.tableView.reloadData()
+                    }
+                }
+                return
+            }
+
+            self.room.redactEvent(eventId, reason: nil) { [weak self] response in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    switch response {
+                    case .success:
+                        if let idx = self.events.firstIndex(where: { $0.eventId == eventId }) {
+                            self.events[idx].redactedBecause = [
+                                "sender": MatrixService.shared.session?.myUserId ?? ""
+                            ]
+                            if idx < self.tableView.numberOfRows(inSection: 0) {
+                                self.tableView.reloadRows(at: [IndexPath(row: idx, section: 0)], with: .fade)
+                            } else {
+                                self.tableView.reloadData()
+                            }
+                        }
+                        NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                    case .failure(let error):
+                        self.showAlert(title: "Gagal Hapus", message: error.localizedDescription)
+                    }
+                }
+            }
         })
         present(alert, animated: true)
     }
 
     private func displaySenderName(for userId: String?) -> String {
-        guard let userId = userId else { return "Pengguna" }
-        if let name = roomState?.members.memberName(userId), !name.isEmpty {
-            return name
-        }
-        return userId
+        return MatrixService.shared.cleanDisplayName(for: userId, in: room, roomState: roomState)
     }
 
     private func showAlert(title: String, message: String) {
@@ -1660,7 +1703,7 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
         let event = events[indexPath.row]
         let myId = MatrixService.shared.session?.myUserId
         let isOutgoing = (event.sender == myId)
-        let isGroup = !(room.summary?.isDirect ?? true)
+        let isGroup = MatrixService.shared.isGroupRoom(room, roomState: roomState)
         let senderName = isOutgoing ? nil : (isGroup ? displaySenderName(for: event.sender) : nil)
         let showGroupSenderAvatar = isGroup && !isOutgoing
         let replyInfo = buildReplyInfo(for: event)
@@ -1755,49 +1798,56 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     private func buildReplyInfo(for event: MXEvent) -> ReplyPreviewInfo? {
-        guard !event.isRedactedEvent(),
-              let relatesTo = event.content?["m.relates_to"] as? [String: Any],
-              let inReplyTo = relatesTo["m.in_reply_to"] as? [String: Any],
-              let repliedId = inReplyTo["event_id"] as? String else {
-            return nil
-        }
+        guard !event.isRedactedEvent() else { return nil }
+        if let relatesTo = event.content?["m.relates_to"] as? [String: Any],
+           let inReplyTo = relatesTo["m.in_reply_to"] as? [String: Any],
+           let repliedId = inReplyTo["event_id"] as? String {
+            let info: ReplyPreviewInfo
+            if let target = eventsById[repliedId] ?? events.first(where: { $0.eventId == repliedId }) {
+                let sender = displaySenderName(for: target.sender)
+                let preview = quotedPreviewText(for: target)
+                info = ReplyPreviewInfo(
+                    eventId: repliedId,
+                    senderName: sender,
+                    body: preview,
+                    accentColor: Theme.avatarColor(for: target.sender ?? sender)
+                )
+            } else {
+                // Fallback parse dari teks "> <@user:domain> kutipan"
+                let rawBody = (event.content?["body"] as? String) ?? ""
+                let quoteLines = rawBody.components(separatedBy: .newlines).filter { $0.hasPrefix(">") }
+                var sender = "Pesan"
+                var snippetLines: [String] = []
 
-        if let target = eventsById[repliedId] ?? events.first(where: { $0.eventId == repliedId }) {
-            let sender = displaySenderName(for: target.sender)
-            let preview = quotedPreviewText(for: target)
-            return ReplyPreviewInfo(
-                eventId: repliedId,
-                senderName: sender,
-                body: preview,
-                accentColor: Theme.avatarColor(for: target.sender ?? sender)
-            )
-        }
+                for (idx, line) in quoteLines.enumerated() {
+                    var cleaned = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
+                    if idx == 0, cleaned.hasPrefix("<"), let endBracket = cleaned.firstIndex(of: ">") {
+                        let rawSender = String(cleaned[cleaned.index(after: cleaned.startIndex)..<endBracket])
+                        sender = displaySenderName(for: rawSender)
+                        cleaned = String(cleaned[cleaned.index(after: endBracket)...]).trimmingCharacters(in: .whitespaces)
+                    }
+                    if !cleaned.isEmpty {
+                        snippetLines.append(cleaned)
+                    }
+                }
 
-        // Fallback parse dari teks "> <@user:domain> kutipan"
-        let rawBody = (event.content?["body"] as? String) ?? ""
-        let quoteLines = rawBody.components(separatedBy: .newlines).filter { $0.hasPrefix(">") }
-        var sender = "Pesan"
-        var snippetLines: [String] = []
-
-        for (idx, line) in quoteLines.enumerated() {
-            var cleaned = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
-            if idx == 0, cleaned.hasPrefix("<"), let endBracket = cleaned.firstIndex(of: ">") {
-                let rawSender = String(cleaned[cleaned.index(after: cleaned.startIndex)..<endBracket])
-                sender = displaySenderName(for: rawSender)
-                cleaned = String(cleaned[cleaned.index(after: endBracket)...]).trimmingCharacters(in: .whitespaces)
+                let snippet = snippetLines.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                info = ReplyPreviewInfo(
+                    eventId: repliedId,
+                    senderName: sender,
+                    body: snippet.isEmpty ? "Pesan dibalas" : snippet,
+                    accentColor: Theme.avatarColor(for: sender)
+                )
             }
-            if !cleaned.isEmpty {
-                snippetLines.append(cleaned)
+            if let eid = event.eventId {
+                preservedReplyByEventId[eid] = info
             }
+            return info
         }
-
-        let snippet = snippetLines.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        return ReplyPreviewInfo(
-            eventId: repliedId,
-            senderName: sender,
-            body: snippet.isEmpty ? "Pesan dibalas" : snippet,
-            accentColor: Theme.avatarColor(for: sender)
-        )
+        if let eid = event.eventId, let saved = preservedReplyByEventId[eid] {
+            return saved
+        }
+        return nil
     }
 
     private func quotedPreviewText(for event: MXEvent) -> String {
@@ -2137,11 +2187,13 @@ private final class MessageBubbleCell: UITableViewCell {
         bubbleView.layer.shadowOpacity = 0.06
         bubbleView.layer.shadowOffset = CGSize(width: 0, height: 1)
         bubbleView.layer.shadowRadius = 1.5
+        bubbleView.setContentHuggingPriority(.required, for: .horizontal)
         bubbleView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(bubbleView)
 
         senderLabel.font = UIFont.boldSystemFont(ofSize: 12.5)
         senderLabel.numberOfLines = 1
+        senderLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         replyCardView.layer.cornerRadius = 8
         replyCardView.clipsToBounds = true
@@ -2237,6 +2289,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
         messageLabel.textColor = Theme.primaryText
         messageLabel.numberOfLines = 0
+        messageLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         linkPreviewCard.backgroundColor = UIColor(white: 0.95, alpha: 0.9)
         linkPreviewCard.layer.cornerRadius = 8
@@ -2279,14 +2332,19 @@ private final class MessageBubbleCell: UITableViewCell {
         metaLabel.font = UIFont.systemFont(ofSize: 11)
         metaLabel.textColor = Theme.secondaryText
         metaLabel.textAlignment = .right
+        metaLabel.setContentHuggingPriority(.required, for: .horizontal)
+        metaLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         statusIconView.contentMode = .scaleAspectFit
+        statusIconView.setContentHuggingPriority(.required, for: .horizontal)
+        statusIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
         statusIconView.translatesAutoresizingMaskIntoConstraints = false
         statusIconView.widthAnchor.constraint(equalToConstant: 18).isActive = true
         statusIconView.heightAnchor.constraint(equalToConstant: 13).isActive = true
 
         let metaSpacer = UIView()
         metaSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        metaSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         metaStack.axis = .horizontal
         metaStack.spacing = 4
@@ -2303,6 +2361,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
         bubbleStack.axis = .vertical
         bubbleStack.spacing = 5
+        bubbleStack.setContentHuggingPriority(.required, for: .horizontal)
         bubbleStack.translatesAutoresizingMaskIntoConstraints = false
         bubbleStack.addArrangedSubview(senderLabel)
         bubbleStack.addArrangedSubview(replyCardView)
@@ -2357,7 +2416,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
             bubbleView.topAnchor.constraint(equalTo: dayPillLabel.bottomAnchor, constant: 4),
             bubbleView.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.78),
-            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
+            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 68),
 
             reactionsStack.topAnchor.constraint(equalTo: bubbleView.bottomAnchor, constant: 2),
             reactionsStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
@@ -2456,6 +2515,7 @@ private final class MessageBubbleCell: UITableViewCell {
             senderLabel.textColor = Theme.avatarColor(for: event.sender ?? senderName)
         } else {
             senderLabel.isHidden = true
+            senderLabel.text = nil
         }
 
         if let reply = replyInfo {
@@ -2468,10 +2528,15 @@ private final class MessageBubbleCell: UITableViewCell {
             replyBodyLabel.textColor = Theme.secondaryText
         } else {
             replyCardView.isHidden = true
+            replySenderLabel.text = nil
+            replyBodyLabel.text = nil
         }
 
         messageLabel.font = UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize)
+        messageLabel.text = nil
         linkPreviewCard.isHidden = true
+        linkTitleLabel.text = nil
+        linkHostLabel.text = nil
         messageImageView.isHidden = true
         messageImageView.contentMode = .scaleAspectFill
         messageImageView.backgroundColor = UIColor(white: 0.92, alpha: 1)
@@ -2480,6 +2545,7 @@ private final class MessageBubbleCell: UITableViewCell {
         loopingGifView.isHidden = true
         loopingGifHeightConstraint?.constant = 0
         mediaActionButton.isHidden = true
+        mediaActionButton.setTitle(nil, for: .normal)
         mediaButtonHeightConstraint?.constant = 0
 
         if event.isRedactedEvent() {
@@ -2652,7 +2718,7 @@ private final class MessageBubbleCell: UITableViewCell {
         messageLabel.isHidden = false
         messageLabel.textColor = Theme.primaryText
         if msgType == "m.emote" {
-            let actor = senderName ?? (event.sender ?? "Pengguna")
+            let actor = senderName ?? MatrixService.shared.cleanDisplayName(for: event.sender, roomState: nil)
             messageLabel.font = UIFont.italicSystemFont(ofSize: Theme.currentFontScale.messageFontSize)
             messageLabel.text = "* \(actor) \(body)"
             return
