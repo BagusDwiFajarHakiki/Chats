@@ -701,7 +701,7 @@ final class MatrixService {
                     NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                 }
             }, failure: nil)
-        }, failure: nil)
+        }, failure: { _ in })
     }
 
     private var hasAutoRestoredSavedKey = false
