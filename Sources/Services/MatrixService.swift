@@ -99,7 +99,7 @@ final class MatrixService {
                     if !isSoftLogout {
                         self?.forceLocalLogout()
                     }
-                    completion()
+                    completion?()
                 }
             }
         )
@@ -211,33 +211,33 @@ final class MatrixService {
     private func registerSDKObservers() {
         let nc = NotificationCenter.default
 
-        let syncObs = nc.addObserver(forName: kMXSessionDidSyncNotification, object: nil, queue: .main) { _ in
+        let syncObs = nc.addObserver(forName: NSNotification.Name.mxSessionDidSync, object: nil, queue: .main) { _ in
             nc.post(name: .matrixRoomsUpdated, object: nil)
         }
 
-        let summaryObs = nc.addObserver(forName: kMXRoomSummaryDidChangeNotification, object: nil, queue: .main) { _ in
+        let summaryObs = nc.addObserver(forName: NSNotification.Name.mxRoomSummaryDidChange, object: nil, queue: .main) { _ in
             nc.post(name: .matrixRoomsUpdated, object: nil)
         }
 
-        let stateObs = nc.addObserver(forName: kMXSessionStateDidChangeNotification, object: nil, queue: .main) { _ in
+        let stateObs = nc.addObserver(forName: NSNotification.Name.mxSessionStateDidChange, object: nil, queue: .main) { _ in
             nc.post(name: .matrixSessionStateChanged, object: nil)
         }
 
-        let newReqObs = nc.addObserver(forName: MXKeyVerificationManagerNewRequestNotification, object: nil, queue: .main) { [weak self] note in
+        let newReqObs = nc.addObserver(forName: NSNotification.Name.MXKeyVerificationManagerNewRequest, object: nil, queue: .main) { [weak self] note in
             guard let req = note.userInfo?[MXKeyVerificationManagerNotificationRequestKey] as? MXKeyVerificationRequest else {
                 return
             }
             self?.handleIncomingVerificationRequest(req)
         }
 
-        let newTxObs = nc.addObserver(forName: MXKeyVerificationManagerNewTransactionNotification, object: nil, queue: .main) { [weak self] note in
+        let newTxObs = nc.addObserver(forName: NSNotification.Name.MXKeyVerificationManagerNewTransaction, object: nil, queue: .main) { [weak self] note in
             guard let tx = note.userInfo?[MXKeyVerificationManagerNotificationTransactionKey] as? MXSASTransaction else {
                 return
             }
             self?.handleSASTransaction(tx)
         }
 
-        let txChangedObs = nc.addObserver(forName: MXKeyVerificationTransactionDidChangeNotification, object: nil, queue: .main) { [weak self] note in
+        let txChangedObs = nc.addObserver(forName: NSNotification.Name.MXKeyVerificationTransactionDidChange, object: nil, queue: .main) { [weak self] note in
             guard let tx = note.object as? MXSASTransaction else { return }
             self?.handleSASTransaction(tx)
         }
@@ -411,7 +411,7 @@ final class MatrixService {
         }
 
         observer = NotificationCenter.default.addObserver(
-            forName: kMXSessionDidSyncNotification,
+            forName: NSNotification.Name.mxSessionDidSync,
             object: nil,
             queue: .main
         ) { _ in

@@ -320,7 +320,7 @@ final class ChatRoomViewController: UIViewController {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
-        nc.addObserver(self, selector: #selector(handleSentStateChange), name: kMXEventDidChangeSentStateNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleSentStateChange), name: NSNotification.Name.mxEventDidChangeSentState, object: nil)
     }
 
     @objc private func handleKeyboard(_ note: Notification) {
