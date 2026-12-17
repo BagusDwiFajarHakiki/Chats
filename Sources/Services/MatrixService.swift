@@ -787,7 +787,8 @@ final class MatrixService {
         if isOutgoing, let last = last, sentState == MXEventSentStateSent {
             isReadByOther = last.originServerTs <= (cachedReadTimestamps[room.roomId] ?? 0)
             let lastCheck = lastReceiptCheckDates[room.roomId] ?? .distantPast
-            if Date().timeIntervalSince(lastCheck) > 8, let eventId = last.eventId {
+            let eventId = last.eventId
+            if Date().timeIntervalSince(lastCheck) > 8 && !eventId.isEmpty {
                 lastReceiptCheckDates[room.roomId] = Date()
                 room.getEventReceipts(eventId, sorted: false) { [weak self] receipts in
                     guard let self = self, !receipts.isEmpty else { return }
@@ -888,7 +889,7 @@ final class MatrixService {
             var checked = 0
             while checked < 15, let event = enumerator.nextEvent {
                 checked += 1
-                let isSupported = (event.eventType == .roomMessage || event.eventType == .sticker || event.type == kMXEventTypeStringSticker)
+                let isSupported = (event.eventType == .roomMessage || event.type == kMXEventTypeStringSticker)
                 if isSupported && !event.isRedactedEvent() && !event.isEdit() {
                     let preview = formatEventPreview(event)
                     cachedLastPreviews[room.roomId] = preview
@@ -907,7 +908,7 @@ final class MatrixService {
     }
 
     private func formatEventPreview(_ event: MXEvent) -> String {
-        if event.eventType == .sticker || event.type == kMXEventTypeStringSticker {
+        if event.type == kMXEventTypeStringSticker {
             return "🎨 Stiker"
         }
         let content = event.content ?? [:]
@@ -1224,7 +1225,7 @@ final class MatrixService {
         let content = event.content ?? [:]
         let folder = "ChatsMedia"
         let infoDict = content["info"] as? [String: Any]
-        let isSticker = (event.eventType == .sticker || event.type == kMXEventTypeStringSticker)
+        let isSticker = (event.type == kMXEventTypeStringSticker)
         let fallbackMime = isSticker ? "image/webp" : defaultMimeType(for: content["msgtype"] as? String)
         let mimeType = (infoDict?["mimetype"] as? String) ?? fallbackMime
 

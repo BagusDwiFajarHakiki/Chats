@@ -795,7 +795,7 @@ final class ChatRoomViewController: UIViewController {
             self.roomState = timeline.state
             timeline.resetPagination()
 
-            self.timelineListener = timeline.listenToEvents([.roomMessage, .roomEncrypted, .roomRedaction, .sticker]) { [weak self] event, direction, state in
+            self.timelineListener = timeline.listenToEvents([.roomMessage, .roomEncrypted, .roomRedaction, .custom(kMXEventTypeStringSticker)]) { [weak self] event, direction, state in
                 DispatchQueue.main.async {
                     self?.handleTimelineEvent(event, direction: direction, state: state)
                 }
@@ -916,10 +916,9 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func isDisplayableMessage(_ event: MXEvent) -> Bool {
-        // Terima roomMessage, roomSticker, maupun roomEncrypted (termasuk yang masih menunggu dekripsi)
+        // Terima roomMessage, m.sticker, maupun roomEncrypted (termasuk yang masih menunggu dekripsi)
         return event.eventType == .roomMessage
             || event.eventType == .roomEncrypted
-            || event.eventType == .sticker
             || event.type == kMXEventTypeStringSticker
     }
 
@@ -1732,7 +1731,7 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     private func quotedPreviewText(for event: MXEvent) -> String {
-        if event.eventType == .sticker || event.type == kMXEventTypeStringSticker {
+        if event.type == kMXEventTypeStringSticker {
             return "🎨 Stiker"
         }
         let content = event.content ?? [:]
@@ -1880,7 +1879,7 @@ private struct MessageBubbleCallbacks {
     let onLongPressSelect: () -> Void
 }
 
-private final class MessageBubbleCell: UITableViewCell, UIGestureRecognizerDelegate {
+private final class MessageBubbleCell: UITableViewCell {
     static let reuseId = "MessageBubbleCell"
 
     private let dayPillLabel = UILabel()
@@ -1980,16 +1979,19 @@ private final class MessageBubbleCell: UITableViewCell, UIGestureRecognizerDeleg
         bubbleView.addGestureRecognizer(longPress)
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === swipePanGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer {
             let v = pan.velocity(in: contentView)
             return v.x > 80 && abs(v.x) > abs(v.y) * 3.0 && abs(v.y) < 35
         }
-        return true
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        return false
+    override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === swipePanGesture || otherGestureRecognizer === swipePanGesture {
+            return false
+        }
+        return super.gestureRecognizer(gestureRecognizer, shouldRecognizeSimultaneouslyWith: otherGestureRecognizer)
     }
 
     @objc private func handleSwipePan(_ pan: UIPanGestureRecognizer) {
@@ -2453,7 +2455,7 @@ private final class MessageBubbleCell: UITableViewCell, UIGestureRecognizerDeleg
     }
 
     private func configureDecryptedContent(_ event: MXEvent, isPlayingAudio: Bool, senderName: String?) {
-        let isSticker = (event.eventType == .sticker || event.type == kMXEventTypeStringSticker)
+        let isSticker = (event.type == kMXEventTypeStringSticker)
         let content = event.content ?? [:]
         let msgType = content["msgtype"] as? String
         let rawBody = (content["body"] as? String) ?? ""
