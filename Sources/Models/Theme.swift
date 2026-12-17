@@ -1,9 +1,25 @@
 import UIKit
 
-/// Pengaturan tampilan bergaya WhatsApp yang mudah disesuaikan.
+/// Pengaturan tampilan Terang/Gelap (mengikuti iOS di iOS 13+ atau manual di iOS 12+) dan ukuran teks.
 enum Theme {
 
-    // MARK: - Ukuran Font (dapat diubah lewat Pengaturan)
+    // MARK: - Mode Tema (Otomatis / Terang / Gelap)
+
+    enum ThemeMode: Int, CaseIterable {
+        case system = 0
+        case light = 1
+        case dark = 2
+
+        var title: String {
+            switch self {
+            case .system: return "Otomatis (Ikuti iOS)"
+            case .light: return "Terang"
+            case .dark: return "Gelap"
+            }
+        }
+    }
+
+    // MARK: - Ukuran Font
 
     enum FontScale: Int, CaseIterable {
         case compact = 0
@@ -43,9 +59,35 @@ enum Theme {
         }
     }
 
+    private static let themeModeKey = "chats.themeMode"
     private static let fontScaleKey = "chats.fontScale"
     private static let hideSpacesKey = "chats.hideSpaces"
     private static let hideEmptyRoomsKey = "chats.hideEmptyRooms"
+
+    static var currentThemeMode: ThemeMode {
+        get {
+            let raw = UserDefaults.standard.integer(forKey: themeModeKey)
+            return ThemeMode(rawValue: raw) ?? .system
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: themeModeKey)
+            NotificationCenter.default.post(name: .themeDidChange, object: nil)
+        }
+    }
+
+    static var isDark: Bool {
+        switch currentThemeMode {
+        case .light:
+            return false
+        case .dark:
+            return true
+        case .system:
+            if #available(iOS 13.0, *) {
+                return UIScreen.main.traitCollection.userInterfaceStyle == .dark
+            }
+            return false
+        }
+    }
 
     static var currentFontScale: FontScale {
         get {
@@ -80,38 +122,112 @@ enum Theme {
         }
     }
 
-    // MARK: - Palet Warna ala WhatsApp
+    // MARK: - Palet Warna Dinamis (Light & Dark ala WhatsApp)
 
-    /// Hijau khas header WhatsApp (#075E54)
-    static let waHeaderGreen = UIColor(red: 7/255, green: 94/255, blue: 84/255, alpha: 1)
+    static var waHeaderGreen: UIColor {
+        return isDark
+            ? UIColor(red: 31/255, green: 44/255, blue: 52/255, alpha: 1)   // #1F2C34
+            : UIColor(red: 7/255, green: 94/255, blue: 84/255, alpha: 1)    // #075E54
+    }
 
-    /// Hijau aksen badge & tombol kirim (#25D366)
-    static let waAccentGreen = UIColor(red: 37/255, green: 211/255, blue: 102/255, alpha: 1)
+    static let waAccentGreen = UIColor(red: 37/255, green: 211/255, blue: 102/255, alpha: 1) // #25D366
+    static let waTealGreen = UIColor(red: 18/255, green: 140/255, blue: 126/255, alpha: 1)  // #128C7E
 
-    /// Hijau lebih gelap untuk tombol utama (#128C7E)
-    static let waTealGreen = UIColor(red: 18/255, green: 140/255, blue: 126/255, alpha: 1)
+    static var screenBackground: UIColor {
+        return isDark
+            ? UIColor(red: 17/255, green: 27/255, blue: 33/255, alpha: 1)   // #111B21
+            : .white
+    }
 
-    /// Latar belakang ruang obrolan klasik WhatsApp (#ECE5DD)
-    static let waChatBackground = UIColor(red: 236/255, green: 229/255, blue: 221/255, alpha: 1)
+    static var groupedBackground: UIColor {
+        return isDark
+            ? UIColor(red: 11/255, green: 20/255, blue: 26/255, alpha: 1)   // #0B141A
+            : UIColor(red: 244/255, green: 246/255, blue: 248/255, alpha: 1)
+    }
 
-    /// Bubble pesan keluar (#DCF8C6)
-    static let waOutgoingBubble = UIColor(red: 220/255, green: 248/255, blue: 198/255, alpha: 1)
+    static var cardBackground: UIColor {
+        return isDark
+            ? UIColor(red: 31/255, green: 44/255, blue: 52/255, alpha: 1)   // #1F2C34
+            : .white
+    }
 
-    /// Bubble pesan masuk (#FFFFFF)
-    static let waIncomingBubble = UIColor.white
+    static var inputBackground: UIColor {
+        return isDark
+            ? UIColor(red: 42/255, green: 57/255, blue: 66/255, alpha: 1)   // #2A3942
+            : UIColor(red: 247/255, green: 249/255, blue: 250/255, alpha: 1)
+    }
 
-    /// Warna teks utama yang kontras dan nyaman dibaca
-    static let primaryText = UIColor(red: 17/255, green: 27/255, blue: 33/255, alpha: 1)
+    static var waChatBackground: UIColor {
+        return isDark
+            ? UIColor(red: 11/255, green: 20/255, blue: 26/255, alpha: 1)   // #0B141A
+            : UIColor(red: 236/255, green: 229/255, blue: 221/255, alpha: 1) // #ECE5DD
+    }
 
-    /// Warna teks sekunder / jam / preview (#667781)
-    static let secondaryText = UIColor(red: 102/255, green: 119/255, blue: 129/255, alpha: 1)
+    static var waOutgoingBubble: UIColor {
+        return isDark
+            ? UIColor(red: 0/255, green: 92/255, blue: 75/255, alpha: 1)    // #005C4B
+            : UIColor(red: 220/255, green: 248/255, blue: 198/255, alpha: 1) // #DCF8C6
+    }
 
-    /// Garis pemisah daftar chat
-    static let separatorColor = UIColor(red: 233/255, green: 237/255, blue: 239/255, alpha: 1)
+    static var waIncomingBubble: UIColor {
+        return isDark
+            ? UIColor(red: 32/255, green: 44/255, blue: 51/255, alpha: 1)   // #202C33
+            : .white
+    }
 
-    /// Warna banner peringatan verifikasi
-    static let warningBackground = UIColor(red: 255/255, green: 243/255, blue: 205/255, alpha: 1)
-    static let warningText = UIColor(red: 102/255, green: 77/255, blue: 3/255, alpha: 1)
+    static var primaryText: UIColor {
+        return isDark
+            ? UIColor(red: 233/255, green: 237/255, blue: 239/255, alpha: 1) // #E9EDEF
+            : UIColor(red: 17/255, green: 27/255, blue: 33/255, alpha: 1)    // #111B21
+    }
+
+    static var secondaryText: UIColor {
+        return isDark
+            ? UIColor(red: 134/255, green: 150/255, blue: 160/255, alpha: 1) // #8696A0
+            : UIColor(red: 102/255, green: 119/255, blue: 129/255, alpha: 1) // #667781
+    }
+
+    static var separatorColor: UIColor {
+        return isDark
+            ? UIColor(red: 34/255, green: 46/255, blue: 53/255, alpha: 1)   // #222E35
+            : UIColor(red: 233/255, green: 237/255, blue: 239/255, alpha: 1)
+    }
+
+    static var linkCardBackground: UIColor {
+        return isDark
+            ? UIColor(white: 1.0, alpha: 0.08)
+            : UIColor(white: 0.95, alpha: 0.9)
+    }
+
+    static var mediaButtonBackground: UIColor {
+        return isDark
+            ? UIColor(white: 1.0, alpha: 0.09)
+            : UIColor(red: 240/255, green: 244/255, blue: 242/255, alpha: 1)
+    }
+
+    static var dayPillBackground: UIColor {
+        return isDark
+            ? UIColor(red: 31/255, green: 44/255, blue: 52/255, alpha: 0.95)
+            : UIColor.white.withAlphaComponent(0.92)
+    }
+
+    static var warningBackground: UIColor {
+        return isDark
+            ? UIColor(red: 66/255, green: 52/255, blue: 18/255, alpha: 1)
+            : UIColor(red: 255/255, green: 243/255, blue: 205/255, alpha: 1)
+    }
+
+    static var warningText: UIColor {
+        return isDark
+            ? UIColor(red: 255/255, green: 224/255, blue: 130/255, alpha: 1)
+            : UIColor(red: 102/255, green: 77/255, blue: 3/255, alpha: 1)
+    }
+
+    static var recordingBarBackground: UIColor {
+        return isDark
+            ? UIColor(red: 58/255, green: 25/255, blue: 25/255, alpha: 1)
+            : UIColor(red: 255/255, green: 242/255, blue: 242/255, alpha: 1)
+    }
 
     /// Warna avatar deterministik berdasarkan ID room / pengirim
     private static let avatarPalette: [UIColor] = [

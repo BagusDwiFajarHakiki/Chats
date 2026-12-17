@@ -4,6 +4,7 @@ final class SettingsViewController: UITableViewController {
 
     private enum Section: Int, CaseIterable {
         case account
+        case chatsBehavior
         case appearance
         case session
     }
@@ -19,7 +20,28 @@ final class SettingsViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Pengaturan"
-        tableView.backgroundColor = UIColor(red: 242/255, green: 244/255, blue: 245/255, alpha: 1)
+        NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .chatPreferencesDidChange, object: nil)
+        applyTheme()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyTheme()
+    }
+
+    @objc private func applyTheme() {
+        tableView.backgroundColor = Theme.groupedBackground
+        tableView.separatorColor = Theme.separatorColor
+        tableView.reloadData()
+    }
+
+    @objc private func reloadTable() {
+        tableView.reloadData()
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int {
@@ -29,7 +51,8 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .account: return 4
-        case .appearance: return 3
+        case .chatsBehavior: return 1
+        case .appearance: return 4
         case .session: return 2
         }
     }
@@ -37,15 +60,26 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch Section(rawValue: section)! {
         case .account: return "Akun & Enkripsi (Beeper)"
-        case .appearance: return "Tampilan & Ringankan Daftar Chat"
+        case .chatsBehavior: return "Arsip Chat"
+        case .appearance: return "Tampilan & Filter"
         case .session: return "Penyimpanan & Sesi"
         }
     }
 
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        if Section(rawValue: section) == .chatsBehavior {
+            return "Jika dimatikan, chat yang diarsipkan akan keluar kembali ke halaman awal saat ada pesan baru—kecuali chat yang juga disenyapkan (tetap tersembunyi di arsip)."
+        }
+        return nil
+    }
+
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+        cell.backgroundColor = Theme.cardBackground
         cell.textLabel?.font = UIFont.systemFont(ofSize: 15)
+        cell.textLabel?.textColor = Theme.primaryText
         cell.detailTextLabel?.font = UIFont.systemFont(ofSize: 14)
+        cell.detailTextLabel?.textColor = Theme.secondaryText
 
         switch Section(rawValue: indexPath.section)! {
         case .account:
@@ -69,12 +103,25 @@ final class SettingsViewController: UITableViewController {
                 cell.accessoryType = .disclosureIndicator
             }
 
+        case .chatsBehavior:
+            cell.textLabel?.text = "Pertahankan Chat di Arsip"
+            let toggle = UISwitch()
+            toggle.onTintColor = Theme.waAccentGreen
+            toggle.isOn = ChatPreferences.shared.keepArchivedChats
+            toggle.addTarget(self, action: #selector(toggleKeepArchived(_:)), for: .valueChanged)
+            cell.accessoryView = toggle
+            cell.selectionStyle = .none
+
         case .appearance:
             if indexPath.row == 0 {
+                cell.textLabel?.text = "Tema Tampilan"
+                cell.detailTextLabel?.text = Theme.currentThemeMode.title
+                cell.accessoryType = .disclosureIndicator
+            } else if indexPath.row == 1 {
                 cell.textLabel?.text = "Ukuran Teks"
                 cell.detailTextLabel?.text = Theme.currentFontScale.title
                 cell.accessoryType = .disclosureIndicator
-            } else if indexPath.row == 1 {
+            } else if indexPath.row == 2 {
                 cell.textLabel?.text = "Sembunyikan Room Space"
                 let toggle = UISwitch()
                 toggle.onTintColor = Theme.waAccentGreen
@@ -95,10 +142,9 @@ final class SettingsViewController: UITableViewController {
         case .session:
             if indexPath.row == 0 {
                 cell.textLabel?.text = "Bersihkan Cache & Sinkron Ulang"
-                cell.textLabel?.textColor = Theme.primaryText
             } else {
                 cell.textLabel?.text = "Keluar (Logout)"
-                cell.textLabel?.textColor = .red
+                cell.textLabel?.textColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
             }
         }
         return cell
@@ -115,8 +161,13 @@ final class SettingsViewController: UITableViewController {
                 promptRecoveryKey()
             }
 
+        case .chatsBehavior:
+            break
+
         case .appearance:
             if indexPath.row == 0 {
+                pickThemeMode()
+            } else if indexPath.row == 1 {
                 pickFontScale()
             }
 
@@ -143,8 +194,8 @@ final class SettingsViewController: UITableViewController {
 
     private func promptRecoveryKey() {
         let alert = UIAlertController(
-            title: "Pulihkan Key Backup",
-            message: "Masukkan Beeper Recovery Code / Security Key kamu untuk membuka riwayat pesan lama.",
+            title: "Pulihkan Kunci Beeper",
+            message: "Masukkan Beeper Recovery Code (format EsT...) atau Passphrase untuk membuka riwayat pesan lama.",
             preferredStyle: .alert
         )
         alert.addTextField { tf in
@@ -153,11 +204,11 @@ final class SettingsViewController: UITableViewController {
             tf.autocorrectionType = .no
         }
         alert.addAction(UIAlertAction(title: "Batal", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Pulihkan (Recovery Key)", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "Gunakan Recovery Key", style: .default) { [weak self] _ in
             guard let key = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return }
             self?.runBackupRestore(secret: key, isRecoveryKey: true)
         })
-        alert.addAction(UIAlertAction(title: "Pulihkan (Passphrase)", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "Gunakan Passphrase", style: .default) { [weak self] _ in
             guard let key = alert.textFields?.first?.text, !key.isEmpty else { return }
             self?.runBackupRestore(secret: key, isRecoveryKey: false)
         })
@@ -167,12 +218,24 @@ final class SettingsViewController: UITableViewController {
     private func runBackupRestore(secret: String, isRecoveryKey: Bool) {
         MatrixService.shared.restoreBackup(recoveryKeyOrPassphrase: secret, isRecoveryKey: isRecoveryKey) { [weak self] result in
             switch result {
-            case .success(let counts):
-                self?.showAlert(title: "Berhasil", message: "Berhasil memulihkan \(counts.1) dari \(counts.0) kunci pesan.")
+            case .success(let message):
+                self?.tableView.reloadData()
+                self?.showAlert(title: "Berhasil", message: message)
             case .failure(let error):
-                self?.showAlert(title: "Gagal", message: error.localizedDescription)
+                self?.showAlert(title: "Gagal Memulihkan", message: error.localizedDescription)
             }
         }
+    }
+
+    private func pickThemeMode() {
+        let sheet = UIAlertController(title: "Tema Tampilan", message: nil, preferredStyle: .actionSheet)
+        for mode in Theme.ThemeMode.allCases {
+            sheet.addAction(UIAlertAction(title: mode.title, style: .default) { _ in
+                Theme.currentThemeMode = mode
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Batal", style: .cancel))
+        present(sheet, animated: true)
     }
 
     private func pickFontScale() {
@@ -185,6 +248,10 @@ final class SettingsViewController: UITableViewController {
         }
         sheet.addAction(UIAlertAction(title: "Batal", style: .cancel))
         present(sheet, animated: true)
+    }
+
+    @objc private func toggleKeepArchived(_ sender: UISwitch) {
+        ChatPreferences.shared.keepArchivedChats = sender.isOn
     }
 
     @objc private func toggleHideSpaces(_ sender: UISwitch) {
@@ -212,8 +279,13 @@ final class SettingsViewController: UITableViewController {
     private func confirmLogout() {
         let alert = UIAlertController(title: "Keluar dari Chats?", message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Batal", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Keluar", style: .destructive) { _ in
-            MatrixService.shared.logout()
+        alert.addAction(UIAlertAction(title: "Keluar", style: .destructive) { [weak self] _ in
+            let loading = UIAlertController(title: nil, message: "Keluar...", preferredStyle: .alert)
+            self?.present(loading, animated: true) {
+                MatrixService.shared.logout {
+                    loading.dismiss(animated: false)
+                }
+            }
         })
         present(alert, animated: true)
     }

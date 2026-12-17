@@ -17,6 +17,7 @@ final class ChatRoomViewController: UIViewController {
     private var eventIds = Set<String>()
     private var replyTargetEvent: MXEvent?
     private var editTargetEvent: MXEvent?
+    private var selectedEventForAction: MXEvent?
     private var isPaginating = false
 
     // Audio playback & recording
@@ -30,6 +31,12 @@ final class ChatRoomViewController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let loadOlderButton = UIButton(type: .system)
 
+    // Floating reaction bar saat pesan ditekan tahan
+    private let reactionOverlay = UIView()
+    private let reactionBackdropView = UIView()
+    private let reactionBar = UIView()
+    private var reactionBarTopConstraint: NSLayoutConstraint?
+
     private let contextBarView = UIView()
     private let contextLabel = UILabel()
     private let contextCloseButton = UIButton(type: .system)
@@ -42,6 +49,7 @@ final class ChatRoomViewController: UIViewController {
     private var recordingBarHeightConstraint: NSLayoutConstraint?
 
     private let composerContainer = UIView()
+    private let composerPillView = UIView()
     private let attachButton = UIButton(type: .system)
     private let textView = UITextView()
     private let actionButton = UIButton(type: .system)
@@ -78,11 +86,12 @@ final class ChatRoomViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Theme.waChatBackground
-        setupNavTitle()
+        setupNormalHeader()
         setupTableView()
         setupComposer()
-        setupKeyboardObservers()
+        setupReactionOverlay()
+        setupObservers()
+        applyTheme()
         setupTimeline()
         setupAggregationListeners()
         updateActionButtonAppearance()
@@ -97,40 +106,308 @@ final class ChatRoomViewController: UIViewController {
         room.markAllAsRead()
     }
 
-    private func setupNavTitle() {
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyTheme()
+    }
+
+    @objc private func applyTheme() {
+        view.backgroundColor = Theme.waChatBackground
+        tableView.backgroundColor = Theme.waChatBackground
+        composerContainer.backgroundColor = Theme.waChatBackground
+        composerPillView.backgroundColor = Theme.cardBackground
+        contextBarView.backgroundColor = Theme.cardBackground.withAlphaComponent(0.96)
+        contextLabel.textColor = Theme.primaryText
+        contextCloseButton.setTitleColor(Theme.secondaryText, for: .normal)
+        recordingBarView.backgroundColor = Theme.recordingBarBackground
+        recordingCancelButton.setTitleColor(Theme.secondaryText, for: .normal)
+        reactionBar.backgroundColor = Theme.cardBackground
+        textView.textColor = Theme.primaryText
+        textView.keyboardAppearance = Theme.isDark ? .dark : .default
+        attachButton.setImage(IconFactory.paperclip(size: 20, color: Theme.secondaryText), for: .normal)
+        attachButton.tintColor = Theme.secondaryText
+        tableView.reloadData()
+    }
+
+    // MARK: - Header Normal & Contextual Action Bar ala WhatsApp
+
+    private func setupNormalHeader() {
+        selectedEventForAction = nil
+        navigationItem.hidesBackButton = false
+        navigationItem.titleView = nil
+        navigationItem.leftItemsSupplementBackButton = true
+        navigationItem.rightBarButtonItems = nil
+
         let name = MatrixService.shared.displayName(for: room)
-        let titleView = UIView()
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let avatar = UIView()
+        avatar.backgroundColor = Theme.avatarColor(for: room.roomId)
+        avatar.layer.cornerRadius = 17
+        avatar.clipsToBounds = true
+        avatar.translatesAutoresizingMaskIntoConstraints = false
+
+        let initLbl = UILabel()
+        initLbl.text = Theme.initials(from: name)
+        initLbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+        initLbl.textColor = .white
+        initLbl.textAlignment = .center
+        initLbl.translatesAutoresizingMaskIntoConstraints = false
+        avatar.addSubview(initLbl)
+
+        let avatarImageView = UIImageView()
+        avatarImageView.contentMode = .scaleAspectFill
+        avatarImageView.clipsToBounds = true
+        avatarImageView.translatesAutoresizingMaskIntoConstraints = false
+        avatar.addSubview(avatarImageView)
+
+        MatrixService.shared.loadAvatar(for: room) { img in
+            avatarImageView.image = img
+        }
 
         let nameLbl = UILabel()
         nameLbl.text = name
-        nameLbl.font = UIFont.boldSystemFont(ofSize: 16)
+        nameLbl.font = UIFont.systemFont(ofSize: 16.5, weight: .semibold)
         nameLbl.textColor = .white
+        nameLbl.textAlignment = .left
         nameLbl.lineBreakMode = .byTruncatingTail
+        nameLbl.translatesAutoresizingMaskIntoConstraints = false
 
-        let subLbl = UILabel()
-        let isEncrypted = room.summary?.isEncrypted ?? false
-        subLbl.text = isEncrypted ? "Beeper Cloud · Terenkripsi" : "Beeper Cloud"
-        subLbl.font = UIFont.systemFont(ofSize: 11)
-        subLbl.textColor = UIColor.white.withAlphaComponent(0.85)
+        container.addSubview(avatar)
+        container.addSubview(nameLbl)
 
-        let stack = UIStackView(arrangedSubviews: [nameLbl, subLbl])
-        stack.axis = .vertical
-        stack.alignment = .leading
+        let availableWidth = max(180, UIScreen.main.bounds.width - 76)
+        NSLayoutConstraint.activate([
+            avatar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            avatar.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            avatar.widthAnchor.constraint(equalToConstant: 34),
+            avatar.heightAnchor.constraint(equalToConstant: 34),
+
+            initLbl.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
+            initLbl.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
+
+            avatarImageView.topAnchor.constraint(equalTo: avatar.topAnchor),
+            avatarImageView.bottomAnchor.constraint(equalTo: avatar.bottomAnchor),
+            avatarImageView.leadingAnchor.constraint(equalTo: avatar.leadingAnchor),
+            avatarImageView.trailingAnchor.constraint(equalTo: avatar.trailingAnchor),
+
+            nameLbl.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 10),
+            nameLbl.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -8),
+            nameLbl.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+
+            container.heightAnchor.constraint(equalToConstant: 38),
+            container.widthAnchor.constraint(equalToConstant: availableWidth)
+        ])
+
+        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: container)
+    }
+
+    private func enterContextualActionMode(for event: MXEvent, at indexPath: IndexPath) {
+        selectedEventForAction = event
+        let myId = MatrixService.shared.session?.myUserId
+        let isOutgoing = (event.sender == myId)
+        let msgType = event.content?["msgtype"] as? String
+
+        navigationItem.hidesBackButton = true
+        navigationItem.leftItemsSupplementBackButton = false
+        navigationItem.titleView = nil
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            title: "✕",
+            style: .plain,
+            target: self,
+            action: #selector(exitContextualActionMode)
+        )
+
+        var actions: [UIBarButtonItem] = []
+
+        let forwardBtn = UIBarButtonItem(
+            image: IconFactory.forward(size: 20, color: .white),
+            style: .plain,
+            target: self,
+            action: #selector(handleContextualForward)
+        )
+        actions.append(forwardBtn)
+
+        if isOutgoing {
+            let deleteBtn = UIBarButtonItem(
+                image: IconFactory.trash(size: 20, color: .white),
+                style: .plain,
+                target: self,
+                action: #selector(handleContextualDelete)
+            )
+            actions.append(deleteBtn)
+        }
+
+        if let body = event.content?["body"] as? String, !body.isEmpty {
+            let copyBtn = UIBarButtonItem(
+                image: IconFactory.copyIcon(size: 20, color: .white),
+                style: .plain,
+                target: self,
+                action: #selector(handleContextualCopy)
+            )
+            actions.append(copyBtn)
+        }
+
+        if isOutgoing && (msgType == "m.text" || msgType == "m.notice") {
+            let editBtn = UIBarButtonItem(
+                image: IconFactory.editPencil(size: 20, color: .white),
+                style: .plain,
+                target: self,
+                action: #selector(handleContextualEdit)
+            )
+            actions.append(editBtn)
+        }
+
+        let replyBtn = UIBarButtonItem(
+            image: IconFactory.reply(size: 20, color: .white),
+            style: .plain,
+            target: self,
+            action: #selector(handleContextualReply)
+        )
+        actions.append(replyBtn)
+
+        navigationItem.rightBarButtonItems = actions
+        showFloatingReactionBar(forCellAt: indexPath)
+        tableView.reloadData()
+    }
+
+    @objc private func exitContextualActionMode() {
+        selectedEventForAction = nil
+        reactionOverlay.isHidden = true
+        setupNormalHeader()
+        tableView.reloadData()
+    }
+
+    @objc private func handleContextualReply() {
+        guard let event = selectedEventForAction else { return }
+        exitContextualActionMode()
+        setReplyTarget(event)
+    }
+
+    @objc private func handleContextualCopy() {
+        guard let event = selectedEventForAction else { return }
+        if let body = event.content?["body"] as? String {
+            UIPasteboard.general.string = body
+        }
+        exitContextualActionMode()
+    }
+
+    @objc private func handleContextualEdit() {
+        guard let event = selectedEventForAction else { return }
+        exitContextualActionMode()
+        setEditTarget(event)
+    }
+
+    @objc private func handleContextualDelete() {
+        guard let event = selectedEventForAction else { return }
+        exitContextualActionMode()
+        confirmDeleteMessage(event)
+    }
+
+    @objc private func handleContextualForward() {
+        guard let event = selectedEventForAction else { return }
+        exitContextualActionMode()
+        let picker = ForwardPickerViewController { [weak self] targetRoom in
+            MatrixService.shared.forward(event: event, to: targetRoom) { result in
+                switch result {
+                case .success:
+                    let chatVC = ChatRoomViewController(room: targetRoom)
+                    self?.navigationController?.pushViewController(chatVC, animated: true)
+                case .failure(let error):
+                    self?.showAlert(title: "Gagal Meneruskan", message: error.localizedDescription)
+                }
+            }
+        }
+        let nav = UINavigationController(rootViewController: picker)
+        present(nav, animated: true)
+    }
+
+    private func setupReactionOverlay() {
+        reactionOverlay.isHidden = true
+        reactionOverlay.translatesAutoresizingMaskIntoConstraints = false
+
+        reactionBackdropView.backgroundColor = UIColor.black.withAlphaComponent(0.08)
+        reactionBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        let dismissTap = UITapGestureRecognizer(target: self, action: #selector(exitContextualActionMode))
+        reactionBackdropView.addGestureRecognizer(dismissTap)
+        reactionOverlay.addSubview(reactionBackdropView)
+
+        reactionBar.backgroundColor = .white
+        reactionBar.layer.cornerRadius = 24
+        reactionBar.layer.shadowColor = UIColor.black.cgColor
+        reactionBar.layer.shadowOpacity = 0.16
+        reactionBar.layer.shadowOffset = CGSize(width: 0, height: 4)
+        reactionBar.layer.shadowRadius = 10
+        reactionBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.spacing = 6
+        stack.distribution = .fillEqually
         stack.translatesAutoresizingMaskIntoConstraints = false
-        titleView.addSubview(stack)
+
+        for emoji in Self.quickReactions {
+            let btn = UIButton(type: .system)
+            btn.setTitle(emoji, for: .normal)
+            btn.titleLabel?.font = UIFont.systemFont(ofSize: 24)
+            btn.accessibilityLabel = emoji
+            btn.addTarget(self, action: #selector(handleFloatingEmojiTap(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(btn)
+        }
+
+        reactionBar.addSubview(stack)
+        reactionOverlay.addSubview(reactionBar)
+        view.addSubview(reactionOverlay)
+
+        let topConstraint = reactionBar.topAnchor.constraint(equalTo: reactionOverlay.topAnchor, constant: 20)
+        reactionBarTopConstraint = topConstraint
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: titleView.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: titleView.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: titleView.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: titleView.trailingAnchor)
+            reactionOverlay.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            reactionOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            reactionOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            reactionOverlay.bottomAnchor.constraint(equalTo: composerContainer.topAnchor),
+
+            reactionBackdropView.topAnchor.constraint(equalTo: reactionOverlay.topAnchor),
+            reactionBackdropView.bottomAnchor.constraint(equalTo: reactionOverlay.bottomAnchor),
+            reactionBackdropView.leadingAnchor.constraint(equalTo: reactionOverlay.leadingAnchor),
+            reactionBackdropView.trailingAnchor.constraint(equalTo: reactionOverlay.trailingAnchor),
+
+            stack.topAnchor.constraint(equalTo: reactionBar.topAnchor, constant: 6),
+            stack.bottomAnchor.constraint(equalTo: reactionBar.bottomAnchor, constant: -6),
+            stack.leadingAnchor.constraint(equalTo: reactionBar.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: reactionBar.trailingAnchor, constant: -12),
+            topConstraint,
+            reactionBar.heightAnchor.constraint(equalToConstant: 48),
+            reactionBar.widthAnchor.constraint(equalToConstant: 268),
+            reactionBar.centerXAnchor.constraint(equalTo: reactionOverlay.centerXAnchor)
         ])
-        navigationItem.titleView = titleView
     }
+
+    private func showFloatingReactionBar(forCellAt indexPath: IndexPath) {
+        let cellRect = tableView.rectForRow(at: indexPath)
+        let rectInOverlay = tableView.convert(cellRect, to: reactionOverlay)
+        let maxY = max(12, reactionOverlay.bounds.height - 64)
+        let targetY = rectInOverlay.minY > 64 ? rectInOverlay.minY - 54 : min(rectInOverlay.maxY + 6, maxY)
+        reactionBarTopConstraint?.constant = max(12, min(targetY, maxY))
+
+        reactionOverlay.isHidden = false
+        view.bringSubviewToFront(reactionOverlay)
+    }
+
+    @objc private func handleFloatingEmojiTap(_ sender: UIButton) {
+        guard let emoji = sender.accessibilityLabel,
+              let event = selectedEventForAction else { return }
+        toggleReaction(emoji, on: event)
+        exitContextualActionMode()
+    }
+
+    // MARK: - TableView & Modern Composer
 
     private func setupTableView() {
         loadOlderButton.setTitle("Muat pesan sebelumnya", for: .normal)
-        loadOlderButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 13)
+        loadOlderButton.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
         loadOlderButton.setTitleColor(Theme.waTealGreen, for: .normal)
         loadOlderButton.frame = CGRect(x: 0, y: 0, width: 320, height: 38)
         loadOlderButton.addTarget(self, action: #selector(handleLoadOlder), for: .touchUpInside)
@@ -149,7 +426,6 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func setupComposer() {
-        // Context Bar (Balas atau Edit pesan)
         contextBarView.backgroundColor = UIColor.white.withAlphaComponent(0.96)
         contextBarView.clipsToBounds = true
         contextBarView.translatesAutoresizingMaskIntoConstraints = false
@@ -173,7 +449,6 @@ final class ChatRoomViewController: UIViewController {
         contextBarView.addSubview(contextLabel)
         contextBarView.addSubview(contextCloseButton)
 
-        // Voice Recording Bar
         recordingBarView.backgroundColor = UIColor(red: 255/255, green: 242/255, blue: 242/255, alpha: 1)
         recordingBarView.clipsToBounds = true
         recordingBarView.translatesAutoresizingMaskIntoConstraints = false
@@ -201,36 +476,39 @@ final class ChatRoomViewController: UIViewController {
         recordingBarView.addSubview(recordingCancelButton)
         recordingBarView.addSubview(recordingSendButton)
 
-        // Bottom Composer
         composerContainer.backgroundColor = Theme.waChatBackground
         composerContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        attachButton.setTitle("+", for: .normal)
-        attachButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 24)
-        attachButton.setTitleColor(Theme.waTealGreen, for: .normal)
-        attachButton.backgroundColor = .white
-        attachButton.layer.cornerRadius = 19
+        composerPillView.backgroundColor = .white
+        composerPillView.layer.cornerRadius = 21
+        composerPillView.layer.shadowColor = UIColor.black.cgColor
+        composerPillView.layer.shadowOpacity = 0.06
+        composerPillView.layer.shadowOffset = CGSize(width: 0, height: 1)
+        composerPillView.layer.shadowRadius = 2
+        composerPillView.translatesAutoresizingMaskIntoConstraints = false
+
+        attachButton.setImage(IconFactory.paperclip(size: 20, color: Theme.secondaryText), for: .normal)
+        attachButton.tintColor = Theme.secondaryText
         attachButton.addTarget(self, action: #selector(handleAttach), for: .touchUpInside)
         attachButton.translatesAutoresizingMaskIntoConstraints = false
 
         textView.font = UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize)
         textView.textColor = Theme.primaryText
-        textView.backgroundColor = .white
-        textView.layer.cornerRadius = 18
-        textView.textContainerInset = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        textView.backgroundColor = .clear
+        textView.textContainerInset = UIEdgeInsets(top: 9, left: 4, bottom: 9, right: 6)
         textView.isScrollEnabled = false
         textView.delegate = self
         textView.translatesAutoresizingMaskIntoConstraints = false
 
-        actionButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
-        actionButton.setTitleColor(.white, for: .normal)
-        actionButton.backgroundColor = Theme.waAccentGreen
-        actionButton.layer.cornerRadius = 19
+        actionButton.backgroundColor = Theme.waTealGreen
+        actionButton.tintColor = .white
+        actionButton.layer.cornerRadius = 20
         actionButton.addTarget(self, action: #selector(handleActionButtonTap), for: .touchUpInside)
         actionButton.translatesAutoresizingMaskIntoConstraints = false
 
-        composerContainer.addSubview(attachButton)
-        composerContainer.addSubview(textView)
+        composerPillView.addSubview(attachButton)
+        composerPillView.addSubview(textView)
+        composerContainer.addSubview(composerPillView)
         composerContainer.addSubview(actionButton)
 
         view.addSubview(contextBarView)
@@ -246,7 +524,7 @@ final class ChatRoomViewController: UIViewController {
         let bottomConstraint = composerContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         composerBottomConstraint = bottomConstraint
 
-        let tvHeight = textView.heightAnchor.constraint(equalToConstant: 38)
+        let tvHeight = textView.heightAnchor.constraint(equalToConstant: 40)
         textViewHeightConstraint = tvHeight
 
         NSLayoutConstraint.activate([
@@ -293,34 +571,43 @@ final class ChatRoomViewController: UIViewController {
             composerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomConstraint,
 
-            attachButton.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor, constant: 8),
-            attachButton.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -8),
-            attachButton.widthAnchor.constraint(equalToConstant: 38),
-            attachButton.heightAnchor.constraint(equalToConstant: 38),
+            composerPillView.topAnchor.constraint(equalTo: composerContainer.topAnchor, constant: 6),
+            composerPillView.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -8),
+            composerPillView.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor, constant: 8),
+            composerPillView.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
 
-            textView.topAnchor.constraint(equalTo: composerContainer.topAnchor, constant: 6),
-            textView.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -8),
-            textView.leadingAnchor.constraint(equalTo: attachButton.trailingAnchor, constant: 6),
-            textView.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -6),
+            attachButton.leadingAnchor.constraint(equalTo: composerPillView.leadingAnchor, constant: 10),
+            attachButton.bottomAnchor.constraint(equalTo: composerPillView.bottomAnchor, constant: -6),
+            attachButton.widthAnchor.constraint(equalToConstant: 30),
+            attachButton.heightAnchor.constraint(equalToConstant: 30),
+
+            textView.topAnchor.constraint(equalTo: composerPillView.topAnchor, constant: 1),
+            textView.bottomAnchor.constraint(equalTo: composerPillView.bottomAnchor, constant: -1),
+            textView.leadingAnchor.constraint(equalTo: attachButton.trailingAnchor, constant: 2),
+            textView.trailingAnchor.constraint(equalTo: composerPillView.trailingAnchor, constant: -8),
             tvHeight,
 
             actionButton.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor, constant: -8),
             actionButton.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -8),
-            actionButton.widthAnchor.constraint(equalToConstant: 38),
-            actionButton.heightAnchor.constraint(equalToConstant: 38)
+            actionButton.widthAnchor.constraint(equalToConstant: 40),
+            actionButton.heightAnchor.constraint(equalToConstant: 40)
         ])
     }
 
     private func updateActionButtonAppearance() {
         let hasText = !(textView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        actionButton.setTitle(hasText ? "➤" : "🎤", for: .normal)
+        let icon = hasText ? IconFactory.send(size: 20, color: .white) : IconFactory.mic(size: 20, color: .white)
+        actionButton.setImage(icon, for: .normal)
     }
 
-    private func setupKeyboardObservers() {
+    private func setupObservers() {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
-        nc.addObserver(self, selector: #selector(handleSentStateChange), name: NSNotification.Name.mxEventDidChangeSentState, object: nil)
+        nc.addObserver(self, selector: #selector(handleEventsUpdated), name: NSNotification.Name.mxEventDidChangeSentState, object: nil)
+        nc.addObserver(self, selector: #selector(handleEventsUpdated), name: NSNotification.Name.mxEventDidDecrypt, object: nil)
+        nc.addObserver(self, selector: #selector(handleKeysRestored), name: .matrixKeysRestored, object: nil)
+        nc.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
     }
 
     @objc private func handleKeyboard(_ note: Notification) {
@@ -342,15 +629,45 @@ final class ChatRoomViewController: UIViewController {
         }
     }
 
-    @objc private func handleSentStateChange() {
+    @objc private func handleEventsUpdated() {
         DispatchQueue.main.async { [weak self] in
             self?.tableView.reloadData()
         }
     }
 
-    // MARK: - Matrix Timeline & Aggregations (Reaksi & Edit)
+    @objc private func handleKeysRestored() {
+        DispatchQueue.main.async { [weak self] in
+            self?.reloadTimelineFromStart()
+        }
+    }
+
+    // MARK: - Matrix Timeline & Aggregations
+
+    private func reloadTimelineFromStart() {
+        events.removeAll()
+        eventIds.removeAll()
+        if let listener = timelineListener as? MXEventListener {
+            liveTimeline?.remove(listener)
+        }
+        timelineListener = nil
+        setupTimeline()
+    }
 
     private func setupTimeline() {
+        // Muat dulu pesan yang sudah tersimpan di store lokal agar langsung tampil
+        if let enumerator = room.enumeratorForStoredMessages(withTypeIn: [kMXEventTypeStringRoomMessage, kMXEventTypeStringRoomEncrypted]) {
+            var count = 0
+            while count < 40, let event = enumerator.nextEvent {
+                appendInitialStoredEvent(event)
+                count += 1
+            }
+            if !events.isEmpty {
+                events.sort { $0.originServerTs < $1.originServerTs }
+                tableView.reloadData()
+                scrollToBottom(animated: false)
+            }
+        }
+
         room.liveTimeline { [weak self] timeline in
             guard let self = self, let timeline = timeline else { return }
             self.liveTimeline = timeline
@@ -363,7 +680,19 @@ final class ChatRoomViewController: UIViewController {
                 }
             }
 
-            self.paginateBackwards(count: 30, scrollToBottomOnFinish: true)
+            self.paginateBackwards(count: 35, scrollToBottomOnFinish: self.events.isEmpty)
+        }
+    }
+
+    private func appendInitialStoredEvent(_ event: MXEvent) {
+        if event.isEdit() {
+            applyEditReplacement(event)
+            return
+        }
+        guard isDisplayableMessage(event) else { return }
+        if let id = event.eventId, !eventIds.contains(id) {
+            eventIds.insert(id)
+            events.append(event)
         }
     }
 
@@ -408,7 +737,6 @@ final class ChatRoomViewController: UIViewController {
             return
         }
 
-        // Jangan tampilkan event m.replace mentah sebagai bubble baru
         if event.isEdit() {
             applyEditReplacement(event)
             return
@@ -444,17 +772,12 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func isDisplayableMessage(_ event: MXEvent) -> Bool {
-        if event.eventType == .roomMessage {
-            return true
-        }
-        if event.eventType == .roomEncrypted && event.decryptionError != nil {
-            return true
-        }
-        return false
+        // Terima baik roomMessage maupun roomEncrypted (termasuk yang masih menunggu dekripsi)
+        return event.eventType == .roomMessage || event.eventType == .roomEncrypted
     }
 
     @objc private func handleLoadOlder() {
-        paginateBackwards(count: 30, scrollToBottomOnFinish: false)
+        paginateBackwards(count: 35, scrollToBottomOnFinish: false)
     }
 
     private func paginateBackwards(count: UInt, scrollToBottomOnFinish: Bool) {
@@ -572,7 +895,7 @@ final class ChatRoomViewController: UIViewController {
         replyTargetEvent = nil
         editTargetEvent = event
         let body = (event.content?["body"] as? String) ?? ""
-        contextLabel.text = "✏️ Mengedit pesan"
+        contextLabel.text = "Mengedit pesan"
         contextBarHeightConstraint?.constant = 44
         textView.text = body
         updateTextViewHeight()
@@ -799,7 +1122,7 @@ final class ChatRoomViewController: UIViewController {
         }
     }
 
-    // MARK: - Reaksi Emoji & Menu Pesan
+    // MARK: - Reaksi & Hapus
 
     private func toggleReaction(_ emoji: String, on event: MXEvent) {
         guard let eventId = event.eventId,
@@ -813,17 +1136,6 @@ final class ChatRoomViewController: UIViewController {
         } else {
             aggregations.addReaction(emoji, forEvent: eventId, inRoom: room.roomId, success: {}, failure: { _ in })
         }
-    }
-
-    private func promptEmojiPicker(for event: MXEvent) {
-        let sheet = UIAlertController(title: "Beri Reaksi", message: nil, preferredStyle: .actionSheet)
-        for emoji in Self.quickReactions {
-            sheet.addAction(UIAlertAction(title: emoji, style: .default) { [weak self] _ in
-                self?.toggleReaction(emoji, on: event)
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "Batal", style: .cancel))
-        present(sheet, animated: true)
     }
 
     private func confirmDeleteMessage(_ event: MXEvent) {
@@ -867,7 +1179,7 @@ extension ChatRoomViewController: UITextViewDelegate {
     private func updateTextViewHeight() {
         let width = textView.bounds.width > 0 ? textView.bounds.width : 200
         let fitting = textView.sizeThatFits(CGSize(width: width, height: 110))
-        let clamped = min(max(fitting.height, 38), 100)
+        let clamped = min(max(fitting.height, 40), 100)
         textView.isScrollEnabled = fitting.height > 100
         textViewHeightConstraint?.constant = clamped
     }
@@ -924,6 +1236,7 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
         }
 
         let isPlayingAudio = (event.eventId != nil && event.eventId == playingEventId)
+        let isSelected = (event.eventId != nil && event.eventId == selectedEventForAction?.eventId)
 
         cell.configure(
             with: event,
@@ -932,6 +1245,7 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
             showDayHeader: showDayHeader,
             reactions: reactions,
             isPlayingAudio: isPlayingAudio,
+            isSelected: isSelected,
             callbacks: MessageBubbleCallbacks(
                 onImageTap: { [weak self] tappedImage in
                     let preview = ImagePreviewViewController(image: tappedImage)
@@ -964,49 +1278,22 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
                 },
                 onReactionTap: { [weak self] emoji in
                     self?.toggleReaction(emoji, on: event)
+                },
+                onSwipeRightReply: { [weak self] in
+                    guard !event.isRedactedEvent() else { return }
+                    self?.setReplyTarget(event)
+                },
+                onLongPressSelect: { [weak self] in
+                    guard !event.isRedactedEvent() else { return }
+                    self?.enterContextualActionMode(for: event, at: indexPath)
                 }
             )
         )
         return cell
     }
-
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: false)
-        let event = events[indexPath.row]
-        guard !event.isRedactedEvent() else { return }
-
-        let myId = MatrixService.shared.session?.myUserId
-        let isOutgoing = (event.sender == myId)
-        let msgType = event.content?["msgtype"] as? String
-
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "Beri Reaksi Emoji", style: .default) { [weak self] _ in
-            self?.promptEmojiPicker(for: event)
-        })
-        sheet.addAction(UIAlertAction(title: "Balas Pesan", style: .default) { [weak self] _ in
-            self?.setReplyTarget(event)
-        })
-        if let body = event.content?["body"] as? String, !body.isEmpty {
-            sheet.addAction(UIAlertAction(title: "Salin Teks", style: .default) { _ in
-                UIPasteboard.general.string = body
-            })
-        }
-        if isOutgoing && (msgType == "m.text" || msgType == "m.notice") {
-            sheet.addAction(UIAlertAction(title: "Edit Pesan", style: .default) { [weak self] _ in
-                self?.setEditTarget(event)
-            })
-        }
-        if isOutgoing {
-            sheet.addAction(UIAlertAction(title: "Hapus Pesan", style: .destructive) { [weak self] _ in
-                self?.confirmDeleteMessage(event)
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "Batal", style: .cancel))
-        present(sheet, animated: true)
-    }
 }
 
-// MARK: - Bubble Pesan Lengkap (Foto, Voice Note, Video, Link Preview, Reaksi)
+// MARK: - Bubble Pesan Modern ala WhatsApp (Swipe Reply + Long-Press Reaksi)
 
 private struct MessageBubbleCallbacks {
     let onImageTap: (UIImage) -> Void
@@ -1015,6 +1302,8 @@ private struct MessageBubbleCallbacks {
     let onVideoTap: () -> Void
     let onLinkTap: (URL) -> Void
     let onReactionTap: (String) -> Void
+    let onSwipeRightReply: () -> Void
+    let onLongPressSelect: () -> Void
 }
 
 private final class MessageBubbleCell: UITableViewCell {
@@ -1024,6 +1313,7 @@ private final class MessageBubbleCell: UITableViewCell {
     private var dayPillTopConstraint: NSLayoutConstraint?
     private var dayPillHeightConstraint: NSLayoutConstraint?
 
+    private let swipeReplyIndicator = UIImageView()
     private let bubbleView = UIView()
     private let bubbleStack = UIStackView()
 
@@ -1053,6 +1343,7 @@ private final class MessageBubbleCell: UITableViewCell {
     private var detectedURL: URL?
     private var callbacks: MessageBubbleCallbacks?
     private var mediaMode: MediaTapMode = .none
+    private var swipeTriggered = false
 
     private enum MediaTapMode {
         case none
@@ -1066,10 +1357,63 @@ private final class MessageBubbleCell: UITableViewCell {
         backgroundColor = .clear
         selectionStyle = .none
         setupUI()
+        setupGestures()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupGestures() {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipePan(_:)))
+        self.addGestureRecognizer(pan)
+
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.35
+        bubbleView.addGestureRecognizer(longPress)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let v = pan.velocity(in: self)
+            return v.x > 0 && abs(v.x) > abs(v.y) * 1.4
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    @objc private func handleSwipePan(_ pan: UIPanGestureRecognizer) {
+        let dx = max(0, min(pan.translation(in: contentView).x, 76))
+        switch pan.state {
+        case .began:
+            swipeTriggered = false
+        case .changed:
+            bubbleView.transform = CGAffineTransform(translationX: dx, y: 0)
+            reactionsStack.transform = CGAffineTransform(translationX: dx, y: 0)
+            swipeReplyIndicator.alpha = min(1.0, dx / 48.0)
+            if dx >= 50 && !swipeTriggered {
+                swipeTriggered = true
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        case .ended, .cancelled:
+            let shouldTrigger = swipeTriggered
+            UIView.animate(withDuration: 0.2, animations: {
+                self.bubbleView.transform = .identity
+                self.reactionsStack.transform = .identity
+                self.swipeReplyIndicator.alpha = 0
+            })
+            if shouldTrigger {
+                callbacks?.onSwipeRightReply()
+            }
+        default:
+            break
+        }
+    }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            callbacks?.onLongPressSelect()
+        }
     }
 
     private func setupUI() {
@@ -1082,7 +1426,13 @@ private final class MessageBubbleCell: UITableViewCell {
         dayPillLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(dayPillLabel)
 
-        bubbleView.layer.cornerRadius = 10
+        swipeReplyIndicator.image = IconFactory.reply(size: 18, color: Theme.waTealGreen)
+        swipeReplyIndicator.tintColor = Theme.waTealGreen
+        swipeReplyIndicator.alpha = 0
+        swipeReplyIndicator.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(swipeReplyIndicator)
+
+        bubbleView.layer.cornerRadius = 12
         bubbleView.layer.shadowColor = UIColor.black.cgColor
         bubbleView.layer.shadowOpacity = 0.06
         bubbleView.layer.shadowOffset = CGSize(width: 0, height: 1)
@@ -1116,7 +1466,6 @@ private final class MessageBubbleCell: UITableViewCell {
         messageLabel.textColor = Theme.primaryText
         messageLabel.numberOfLines = 0
 
-        // Link Preview Card
         linkPreviewCard.backgroundColor = UIColor(white: 0.95, alpha: 0.9)
         linkPreviewCard.layer.cornerRadius = 8
         linkPreviewCard.clipsToBounds = true
@@ -1197,6 +1546,11 @@ private final class MessageBubbleCell: UITableViewCell {
             dayHeight,
             dayPillLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
 
+            swipeReplyIndicator.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            swipeReplyIndicator.centerYAnchor.constraint(equalTo: bubbleView.centerYAnchor),
+            swipeReplyIndicator.widthAnchor.constraint(equalToConstant: 20),
+            swipeReplyIndicator.heightAnchor.constraint(equalToConstant: 20),
+
             bubbleView.topAnchor.constraint(equalTo: dayPillLabel.bottomAnchor, constant: 4),
             bubbleView.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.80),
             bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
@@ -1221,6 +1575,7 @@ private final class MessageBubbleCell: UITableViewCell {
         showDayHeader: Bool,
         reactions: [MXReactionCount],
         isPlayingAudio: Bool,
+        isSelected: Bool,
         callbacks: MessageBubbleCallbacks
     ) {
         self.callbacks = callbacks
@@ -1228,6 +1583,8 @@ private final class MessageBubbleCell: UITableViewCell {
         self.loadedImage = nil
         self.detectedURL = nil
         self.mediaMode = .none
+
+        backgroundColor = isSelected ? Theme.waTealGreen.withAlphaComponent(0.14) : .clear
 
         if showDayHeader {
             dayPillLabel.isHidden = false
@@ -1240,7 +1597,13 @@ private final class MessageBubbleCell: UITableViewCell {
             dayPillHeightConstraint?.constant = 0
         }
 
+        dayPillLabel.textColor = Theme.secondaryText
+        dayPillLabel.backgroundColor = Theme.dayPillBackground
         bubbleView.backgroundColor = isOutgoing ? Theme.waOutgoingBubble : Theme.waIncomingBubble
+        mediaActionButton.backgroundColor = Theme.mediaButtonBackground
+        linkPreviewCard.backgroundColor = Theme.linkCardBackground
+        linkTitleLabel.textColor = Theme.primaryText
+        metaLabel.textColor = Theme.secondaryText
         leadingConstraint?.isActive = !isOutgoing
         trailingConstraint?.isActive = isOutgoing
         reactionsLeadingConstraint?.isActive = !isOutgoing
@@ -1265,10 +1628,14 @@ private final class MessageBubbleCell: UITableViewCell {
             messageLabel.isHidden = false
             messageLabel.text = "🚫 Pesan ini telah dihapus"
             messageLabel.textColor = Theme.secondaryText
-        } else if event.eventType == .roomEncrypted && event.decryptionError != nil {
+        } else if event.eventType == .roomEncrypted {
             messageLabel.isHidden = false
-            messageLabel.text = "🔒 Pesan terenkripsi (verifikasi perangkat di Atur)"
             messageLabel.textColor = Theme.secondaryText
+            if event.decryptionError != nil {
+                messageLabel.text = "🔒 Pesan terenkripsi (verifikasi / masukkan Recovery Key di Pengaturan)"
+            } else {
+                messageLabel.text = "⏳ Mendekripsi pesan..."
+            }
         } else {
             configureDecryptedContent(event, isPlayingAudio: isPlayingAudio)
         }
@@ -1375,7 +1742,6 @@ private final class MessageBubbleCell: UITableViewCell {
             return
         }
 
-        // Teks biasa + deteksi pratinjau link
         messageLabel.isHidden = false
         messageLabel.textColor = Theme.primaryText
         messageLabel.text = body.isEmpty ? "(Pesan kosong)" : body
@@ -1408,10 +1774,12 @@ private final class MessageBubbleCell: UITableViewCell {
             let btn = UIButton(type: .system)
             btn.setTitle("\(item.reaction) \(item.count)", for: .normal)
             btn.titleLabel?.font = UIFont.systemFont(ofSize: 12)
-            btn.setTitleColor(item.myUserHasReacted ? Theme.waHeaderGreen : Theme.primaryText, for: .normal)
-            btn.backgroundColor = item.myUserHasReacted ? Theme.waOutgoingBubble : .white
+            let activeTextColor = Theme.isDark ? UIColor.white : Theme.waHeaderGreen
+            btn.setTitleColor(item.myUserHasReacted ? activeTextColor : Theme.primaryText, for: .normal)
+            btn.backgroundColor = item.myUserHasReacted ? Theme.waOutgoingBubble : Theme.cardBackground
             btn.layer.cornerRadius = 11
             btn.layer.borderWidth = 0.5
+            btn.layer.borderColor = Theme.separatorColor.cgColor
             btn.layer.borderColor = Theme.separatorColor.cgColor
             btn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
             btn.accessibilityLabel = item.reaction

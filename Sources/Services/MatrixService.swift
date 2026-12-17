@@ -5,6 +5,7 @@ extension Notification.Name {
     static let matrixRoomsUpdated = Notification.Name("ChatsMatrixRoomsUpdated")
     static let matrixSessionStateChanged = Notification.Name("ChatsMatrixSessionStateChanged")
     static let matrixVerificationUpdated = Notification.Name("ChatsMatrixVerificationUpdated")
+    static let matrixKeysRestored = Notification.Name("ChatsMatrixKeysRestored")
     static let matrixDidLogout = Notification.Name("ChatsMatrixDidLogout")
 }
 
@@ -67,7 +68,6 @@ final class MatrixService {
 
         let trimmedInput = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let client = MXRestClient(homeServer: url, unrecognizedCertificateHandler: nil)
-        // Simpan referensi kuat selama login berlangsung agar tidak terdealokasi oleh ARC
         self.pendingLoginClient = client
 
         let isEmailLogin = trimmedInput.contains("@") && !trimmedInput.hasPrefix("@")
@@ -112,7 +112,6 @@ final class MatrixService {
                 switch response {
                 case .success(let credentials):
                     CredentialStore.save(credentials: credentials)
-                    // Mulai sinkronisasi di latar belakang dan langsung masuk ke daftar chat
                     self?.startSession(with: credentials)
                     completion(.success(()))
                 case .failure(let error):
@@ -164,7 +163,7 @@ final class MatrixService {
         mxSession.setStore(store) { [weak self] (storeResponse: MXResponse<Void>) in
             switch storeResponse {
             case .success:
-                let filter = MXFilterJSONModel.syncFilterForLazyLoading(withMessageLimit: 15)
+                let filter = MXFilterJSONModel.syncFilterForLazyLoading(withMessageLimit: 20)
                 if let filter = filter {
                     mxSession.start(withSyncFilter: filter) { (syncResponse: MXResponse<Void>) in
                         DispatchQueue.main.async {
@@ -193,6 +192,8 @@ final class MatrixService {
         switch response {
         case .success:
             lastSyncErrorMessage = nil
+            ChatPreferences.shared.syncFromServerAccountData(session)
+            ChatPreferences.shared.syncPushRulesUpdated(session)
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
             NotificationCenter.default.post(name: .matrixSessionStateChanged, object: nil)
             completion?(.success(()))
@@ -234,6 +235,7 @@ final class MatrixService {
         fileStore?.deleteAllData()
         fileStore = nil
         CredentialStore.delete()
+        ChatPreferences.shared.clearAll()
         imageCache.removeAllObjects()
         mediaURLCache.removeAllObjects()
         NotificationCenter.default.post(name: .matrixDidLogout, object: nil)
@@ -255,7 +257,8 @@ final class MatrixService {
     private func registerSDKObservers() {
         let nc = NotificationCenter.default
 
-        let syncObs = nc.addObserver(forName: NSNotification.Name.mxSessionDidSync, object: nil, queue: .main) { _ in
+        let syncObs = nc.addObserver(forName: NSNotification.Name.mxSessionDidSync, object: nil, queue: .main) { [weak self] _ in
+            ChatPreferences.shared.syncFromServerAccountData(self?.session)
             nc.post(name: .matrixRoomsUpdated, object: nil)
         }
 
@@ -265,6 +268,16 @@ final class MatrixService {
 
         let stateObs = nc.addObserver(forName: NSNotification.Name.mxSessionStateDidChange, object: nil, queue: .main) { _ in
             nc.post(name: .matrixSessionStateChanged, object: nil)
+        }
+
+        let accountDataObs = nc.addObserver(forName: NSNotification.Name.mxSessionAccountDataDidChange, object: nil, queue: .main) { [weak self] _ in
+            ChatPreferences.shared.syncFromServerAccountData(self?.session)
+            nc.post(name: .matrixRoomsUpdated, object: nil)
+        }
+
+        let pushRulesObs = nc.addObserver(forName: Notification.Name(kMXNotificationCenterDidUpdateRules), object: nil, queue: .main) { [weak self] _ in
+            ChatPreferences.shared.syncPushRulesUpdated(self?.session)
+            nc.post(name: .matrixRoomsUpdated, object: nil)
         }
 
         let newReqObs = nc.addObserver(forName: NSNotification.Name.MXKeyVerificationManagerNewRequest, object: nil, queue: .main) { [weak self] note in
@@ -286,7 +299,7 @@ final class MatrixService {
             self?.handleSASTransaction(tx)
         }
 
-        observers = [syncObs, summaryObs, stateObs, newReqObs, newTxObs, txChangedObs]
+        observers = [syncObs, summaryObs, stateObs, accountDataObs, pushRulesObs, newReqObs, newTxObs, txChangedObs]
     }
 
     private func handleIncomingVerificationRequest(_ request: MXKeyVerificationRequest) {
@@ -341,179 +354,146 @@ final class MatrixService {
         )
     }
 
-    func restoreBackup(recoveryKeyOrPassphrase: String, isRecoveryKey: Bool, completion: @escaping (Result<(UInt, UInt), Error>) -> Void) {
-        guard let backup = session?.crypto?.backup,
-              let version = backup.keyBackupVersion else {
-            let err = NSError(domain: "Chats", code: -4, userInfo: [NSLocalizedDescriptionKey: "Key backup tidak ditemukan di server."])
+    // MARK: - Pemulihan Kunci (SSSS / Recovery Service + Key Backup Server)
+
+    func restoreBackup(recoveryKeyOrPassphrase: String, isRecoveryKey: Bool, completion: @escaping (Result<String, Error>) -> Void) {
+        guard let crypto = session?.crypto else {
+            let err = NSError(domain: "Chats", code: -4, userInfo: [NSLocalizedDescriptionKey: "Modul enkripsi belum aktif. Tunggu sinkronisasi selesai."])
             completion(.failure(err))
             return
         }
 
-        let successBlock: (UInt, UInt) -> Void = { total, imported in
-            DispatchQueue.main.async {
-                completion(.success((total, imported)))
-            }
-        }
-        let failureBlock: (Error) -> Void = { error in
-            DispatchQueue.main.async {
-                completion(.failure(error))
-            }
-        }
+        let trimmedSecret = recoveryKeyOrPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if isRecoveryKey {
-            _ = backup.restore(version, withRecoveryKey: recoveryKeyOrPassphrase, room: nil, session: nil, success: successBlock, failure: failureBlock)
-        } else {
-            _ = backup.restore(version, withPassword: recoveryKeyOrPassphrase, room: nil, session: nil, success: successBlock, failure: failureBlock)
-        }
-    }
-
-    // MARK: - Mulai Chat WhatsApp Baru via Bridge Beeper (@whatsappbot)
-
-    func startWhatsAppChat(phoneNumber rawPhone: String, completion: @escaping (Result<MXRoom, Error>) -> Void) {
-        guard let session = session else {
-            completion(.failure(NSError(domain: "Chats", code: -5, userInfo: [NSLocalizedDescriptionKey: "Sesi belum siap."])))
-            return
-        }
-
-        let normalized = normalizePhoneNumber(rawPhone)
-        guard normalized.count >= 8 else {
-            completion(.failure(NSError(domain: "Chats", code: -6, userInfo: [NSLocalizedDescriptionKey: "Nomor WhatsApp tidak valid. Gunakan format +628... atau 08..."])))
-            return
-        }
-
-        let suffix = restClient?.homeserverSuffix ?? ":beeper.com"
-        let botUserId = "@whatsappbot\(suffix)"
-
-        let sendPMCommand: (MXRoom) -> Void = { [weak self] botRoom in
-            var localEcho: MXEvent?
-            botRoom.sendTextMessage("pm \(normalized)", formattedText: nil, threadId: nil, localEcho: &localEcho) { sendResp in
-                DispatchQueue.main.async {
-                    switch sendResp {
-                    case .success:
-                        // Beri jeda singkat agar portal room baru masuk via /sync, atau buka botRoom bila belum muncul
-                        self?.waitForNewWhatsAppPortalRoom(orFallbackTo: botRoom, completion: completion)
-                    case .failure(let error):
-                        completion(.failure(error))
-                    }
-                }
-            }
-        }
-
-        if let existingBotRoom = findDirectRoom(withUserId: botUserId) {
-            sendPMCommand(existingBotRoom)
-            return
-        }
-
-        let params: [String: Any] = [
-            "invite": [botUserId],
-            "is_direct": true,
-            "preset": "trusted_private_chat"
-        ]
-        session.createRoom(parameters: params) { response in
-            DispatchQueue.main.async {
-                switch response {
-                case .success(let room):
-                    sendPMCommand(room)
-                case .failure(let error):
-                    completion(.failure(error))
-                }
-            }
-        }
-    }
-
-    private func findDirectRoom(withUserId userId: String) -> MXRoom? {
-        guard let session = session else { return nil }
-        if let directIds = session.directRooms?[userId] {
-            for id in directIds {
-                if let room = session.room(withRoomId: id), room.summary?.membership == .join {
-                    return room
-                }
-            }
-        }
-        return session.rooms.first {
-            $0.summary?.isDirect == true && $0.summary?.directUserId == userId && $0.summary?.membership == .join
-        }
-    }
-
-    private func waitForNewWhatsAppPortalRoom(orFallbackTo botRoom: MXRoom, completion: @escaping (Result<MXRoom, Error>) -> Void) {
-        guard let session = session else {
-            completion(.success(botRoom))
-            return
-        }
-
-        let existingIds = Set(session.rooms.map { $0.roomId })
-        var didComplete = false
-        var observer: NSObjectProtocol?
-
-        let finishWithRoom: (MXRoom) -> Void = { room in
-            guard !didComplete else { return }
-            didComplete = true
-            if let obs = observer {
-                NotificationCenter.default.removeObserver(obs)
-            }
-            completion(.success(room))
-        }
-
-        observer = NotificationCenter.default.addObserver(
-            forName: NSNotification.Name.mxSessionDidSync,
-            object: nil,
-            queue: .main
-        ) { _ in
-            var matchedRoom: MXRoom?
-            for room in session.rooms {
-                if existingIds.contains(room.roomId) || room.roomId == botRoom.roomId {
-                    continue
-                }
-                let membership = room.summary?.membership
-                if membership == .join || membership == .invite {
-                    matchedRoom = room
-                    break
-                }
-            }
-            guard let newRoom = matchedRoom else { return }
-
-            if newRoom.summary?.membership == .invite {
-                session.joinRoom(newRoom.roomId) { (joinResp: MXResponse<MXRoom>) in
-                    DispatchQueue.main.async {
-                        if case .success(let joined) = joinResp {
-                            finishWithRoom(joined)
-                        } else {
-                            finishWithRoom(botRoom)
+        // 1. Coba SSSS / RecoveryService terlebih dahulu (format standar Beeper Recovery Code)
+        if let recoveryService = crypto.recoveryService, recoveryService.hasRecovery() {
+            let runRecovery: (Data) -> Void = { [weak self] privateKey in
+                recoveryService.recoverSecrets(
+                    nil,
+                    withPrivateKey: privateKey,
+                    recoverServices: true,
+                    success: { _ in
+                        _ = crypto.backup?.forceRefresh(nil, failure: nil)
+                        DispatchQueue.main.async {
+                            NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                            NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+                            completion(.success("Kunci keamanan & cadangan pesan Beeper berhasil dipulihkan!"))
                         }
+                        self?.restoreLatestKeyBackupDirectly(crypto: crypto, secret: trimmedSecret, isRecoveryKey: isRecoveryKey)
+                    },
+                    failure: { [weak self] error in
+                        // Jika SSSS gagal, tetap coba fallback langsung ke KeyBackup di server
+                        self?.restoreFromServerKeyBackup(crypto: crypto, secret: trimmedSecret, isRecoveryKey: isRecoveryKey, fallbackError: error, completion: completion)
                     }
+                )
+            }
+
+            if isRecoveryKey {
+                do {
+                    let pk = try recoveryService.privateKey(fromRecoveryKey: trimmedSecret)
+                    runRecovery(pk)
+                    return
+                } catch {
+                    // Coba fallback ke server key backup langsung
+                    restoreFromServerKeyBackup(crypto: crypto, secret: trimmedSecret, isRecoveryKey: true, fallbackError: error, completion: completion)
+                    return
                 }
             } else {
-                finishWithRoom(newRoom)
+                recoveryService.privateKey(
+                    fromPassphrase: trimmedSecret,
+                    success: { pk in
+                        runRecovery(pk)
+                    },
+                    failure: { [weak self] error in
+                        self?.restoreFromServerKeyBackup(crypto: crypto, secret: trimmedSecret, isRecoveryKey: false, fallbackError: error, completion: completion)
+                    }
+                )
+                return
             }
         }
 
-        // Timeout 4.5 detik: jika bridge lambat / butuh konfirmasi di chat bot, buka chat bot agar terlihat responnya
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
-            finishWithRoom(botRoom)
-        }
+        // 2. Fallback langsung cek /room_keys/version di server (jika SSSS belum tersinkron atau tidak dipakai)
+        restoreFromServerKeyBackup(crypto: crypto, secret: trimmedSecret, isRecoveryKey: isRecoveryKey, fallbackError: nil, completion: completion)
     }
 
-    private func normalizePhoneNumber(_ raw: String) -> String {
-        let allowed = CharacterSet(charactersIn: "+0123456789")
-        let filtered = raw.unicodeScalars.filter { allowed.contains($0) }
-        var result = String(String.UnicodeScalarView(filtered))
-        if result.hasPrefix("0") {
-            result = "+62" + result.dropFirst()
-        } else if !result.hasPrefix("+") && !result.isEmpty {
-            result = "+" + result
-        }
-        return result
+    private func restoreLatestKeyBackupDirectly(crypto: MXCrypto, secret: String, isRecoveryKey: Bool) {
+        guard let backup = crypto.backup else { return }
+        _ = backup.version(nil, success: { version in
+            guard let version = version else { return }
+            if isRecoveryKey {
+                _ = backup.restore(version, withRecoveryKey: secret, room: nil, session: nil, success: { _, _ in
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                    }
+                }, failure: nil)
+            } else {
+                _ = backup.restore(version, withPassword: secret, room: nil, session: nil, success: { _, _ in
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                    }
+                }, failure: nil)
+            }
+        }, failure: nil)
     }
 
-    // MARK: - Room List Filtering & Formatting
+    private func restoreFromServerKeyBackup(
+        crypto: MXCrypto,
+        secret: String,
+        isRecoveryKey: Bool,
+        fallbackError: Error?,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        guard let backup = crypto.backup else {
+            let err = fallbackError ?? NSError(domain: "Chats", code: -4, userInfo: [NSLocalizedDescriptionKey: "Key backup tidak tersedia."])
+            DispatchQueue.main.async { completion(.failure(err)) }
+            return
+        }
 
-    func filteredChatRooms(searchQuery: String = "") -> [MXRoom] {
+        _ = backup.version(nil, success: { version in
+            guard let version = version else {
+                let err = fallbackError ?? NSError(domain: "Chats", code: -4, userInfo: [NSLocalizedDescriptionKey: "Server belum memiliki key backup. Coba verifikasi emoji dari aplikasi Beeper utama."])
+                DispatchQueue.main.async { completion(.failure(err)) }
+                return
+            }
+
+            let onSuccess: (UInt, UInt) -> Void = { total, imported in
+                _ = backup.forceRefresh(nil, failure: nil)
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                    completion(.success("Berhasil memulihkan \(imported) dari \(total) kunci pesan."))
+                }
+            }
+            let onFailure: (Error) -> Void = { error in
+                DispatchQueue.main.async { completion(.failure(error)) }
+            }
+
+            if isRecoveryKey {
+                _ = backup.restore(version, withRecoveryKey: secret, room: nil, session: nil, success: onSuccess, failure: onFailure)
+            } else {
+                _ = backup.restore(version, withPassword: secret, room: nil, session: nil, success: onSuccess, failure: onFailure)
+            }
+        }, failure: { error in
+            DispatchQueue.main.async { completion(.failure(fallbackError ?? error)) }
+        })
+    }
+
+    // MARK: - Room List Filtering (Pinned, Archived, Muted, Hidden)
+
+    func activeChatRooms(searchQuery: String = "") -> [MXRoom] {
+        return filteredRooms(archivedOnly: false, searchQuery: searchQuery)
+    }
+
+    func archivedChatRooms(searchQuery: String = "") -> [MXRoom] {
+        return filteredRooms(archivedOnly: true, searchQuery: searchQuery)
+    }
+
+    private func filteredRooms(archivedOnly: Bool, searchQuery: String) -> [MXRoom] {
         guard let session = session else { return [] }
+        let prefs = ChatPreferences.shared
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let filtered = session.rooms.filter { room in
             guard let summary = room.summary else { return false }
-
             if summary.membership != .join && summary.membership != .invite {
                 return false
             }
@@ -527,6 +507,16 @@ final class MatrixService {
                 return false
             }
 
+            let lastTs = summary.lastMessage?.originServerTs ?? 0
+            if prefs.isHidden(room.roomId, lastMessageTs: lastTs) {
+                return false
+            }
+
+            let isArchived = prefs.isArchived(room, lastMessageTs: lastTs)
+            if archivedOnly != isArchived {
+                return false
+            }
+
             if !query.isEmpty {
                 let name = displayName(for: room).lowercased()
                 let preview = lastMessagePreview(for: room).lowercased()
@@ -536,6 +526,11 @@ final class MatrixService {
         }
 
         return filtered.sorted { lhs, rhs in
+            let p1 = !archivedOnly && prefs.isPinned(lhs)
+            let p2 = !archivedOnly && prefs.isPinned(rhs)
+            if p1 != p2 {
+                return p1 && !p2
+            }
             let t1 = lhs.summary?.lastMessage?.originServerTs ?? 0
             let t2 = rhs.summary?.lastMessage?.originServerTs ?? 0
             if t1 != t2 {
@@ -562,13 +557,126 @@ final class MatrixService {
                 return text
             }
             if last.isEncrypted {
-                return "Pesan terenkripsi (perlu verifikasi)"
+                return "Pesan terenkripsi"
             }
         }
         return "Belum ada pesan"
     }
 
-    // MARK: - Media Download (Gambar, Video, Voice Note — Plain & Encrypted)
+    // MARK: - Forward Message
+
+    func forward(event: MXEvent, to targetRoom: MXRoom, completion: @escaping (Result<Void, Error>) -> Void) {
+        let content = event.content ?? [:]
+        let msgType = content["msgtype"] as? String
+        let body = (content["body"] as? String) ?? ""
+
+        if msgType == "m.image" {
+            loadImage(for: event) { image in
+                guard let image = image, let data = image.jpegData(compressionQuality: 0.8) else {
+                    completion(.failure(NSError(domain: "Chats", code: -8, userInfo: [NSLocalizedDescriptionKey: "Gagal memuat gambar untuk diteruskan."])))
+                    return
+                }
+                var localEcho: MXEvent?
+                targetRoom.sendImage(data: data, size: image.size, mimeType: "image/jpeg", thumbnail: nil, blurhash: nil, threadId: nil, localEcho: &localEcho) { resp in
+                    DispatchQueue.main.async {
+                        switch resp {
+                        case .success: completion(.success(()))
+                        case .failure(let err): completion(.failure(err))
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        if msgType == "m.video" {
+            loadMediaFile(for: event, preferredExtension: "mp4") { url in
+                guard let url = url else {
+                    completion(.failure(NSError(domain: "Chats", code: -9, userInfo: [NSLocalizedDescriptionKey: "Gagal memuat video untuk diteruskan."])))
+                    return
+                }
+                var localEcho: MXEvent?
+                targetRoom.sendVideo(localURL: url, thumbnail: nil, threadId: nil, localEcho: &localEcho) { resp in
+                    DispatchQueue.main.async {
+                        switch resp {
+                        case .success: completion(.success(()))
+                        case .failure(let err): completion(.failure(err))
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        if msgType == "m.audio" {
+            loadMediaFile(for: event, preferredExtension: "m4a") { url in
+                guard let url = url else {
+                    completion(.failure(NSError(domain: "Chats", code: -10, userInfo: [NSLocalizedDescriptionKey: "Gagal memuat pesan suara untuk diteruskan."])))
+                    return
+                }
+                let durMs = UInt((content["info"] as? [String: Any])?["duration"] as? Int ?? 1000)
+                var localEcho: MXEvent?
+                targetRoom.sendVoiceMessage(localURL: url, mimeType: "audio/mp4", duration: durMs, samples: nil, threadId: nil, localEcho: &localEcho) { resp in
+                    DispatchQueue.main.async {
+                        switch resp {
+                        case .success: completion(.success(()))
+                        case .failure(let err): completion(.failure(err))
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        guard !body.isEmpty else {
+            completion(.failure(NSError(domain: "Chats", code: -11, userInfo: [NSLocalizedDescriptionKey: "Pesan kosong tidak dapat diteruskan."])))
+            return
+        }
+
+        var localEcho: MXEvent?
+        targetRoom.sendTextMessage(body, formattedText: nil, threadId: nil, localEcho: &localEcho) { resp in
+            DispatchQueue.main.async {
+                switch resp {
+                case .success: completion(.success(()))
+                case .failure(let err): completion(.failure(err))
+                }
+            }
+        }
+    }
+
+    // MARK: - Media Download (Avatar, Gambar, Video, Voice Note — Plain & Encrypted)
+
+    func loadAvatar(for room: MXRoom, completion: @escaping (UIImage?) -> Void) {
+        guard let mxcUrl = room.summary?.avatar, !mxcUrl.isEmpty else {
+            completion(nil)
+            return
+        }
+        let cacheKey = ("avatar_" + mxcUrl) as NSString
+        if let cached = imageCache.object(forKey: cacheKey) {
+            completion(cached)
+            return
+        }
+        guard let mediaManager = session?.mediaManager else {
+            completion(nil)
+            return
+        }
+        mediaManager.downloadMedia(
+            fromMatrixContentURI: mxcUrl,
+            withType: "image/jpeg",
+            inFolder: "ChatsAvatars",
+            success: { [weak self] path in
+                guard let path = path, let image = UIImage(contentsOfFile: path) else {
+                    DispatchQueue.main.async { completion(nil) }
+                    return
+                }
+                self?.imageCache.setObject(image, forKey: cacheKey)
+                DispatchQueue.main.async { completion(image) }
+            },
+            failure: { _ in
+                DispatchQueue.main.async { completion(nil) }
+            }
+        )
+    }
 
     func loadImage(for event: MXEvent, completion: @escaping (UIImage?) -> Void) {
         let cacheKey = (event.eventId ?? UUID().uuidString) as NSString

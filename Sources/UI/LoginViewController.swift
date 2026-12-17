@@ -4,6 +4,7 @@ final class LoginViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentView = UIView()
+    private let card = UIView()
 
     private let logoBadgeView = ChatsLogoView()
 
@@ -11,7 +12,6 @@ final class LoginViewController: UIViewController {
         let l = UILabel()
         l.text = "Chats"
         l.font = UIFont.systemFont(ofSize: 28, weight: .bold)
-        l.textColor = Theme.primaryText
         l.textAlignment = .center
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
@@ -21,12 +21,15 @@ final class LoginViewController: UIViewController {
         let l = UILabel()
         l.text = "Akses WhatsApp lewat Beeper Cloud"
         l.font = UIFont.systemFont(ofSize: 13.5)
-        l.textColor = Theme.secondaryText
         l.textAlignment = .center
         l.numberOfLines = 0
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
     }()
+
+    private let userLabel = LoginViewController.makeSectionLabel("AKUN BEEPER / EMAIL")
+    private let passLabel = LoginViewController.makeSectionLabel("PASSWORD")
+    private let serverLabel = LoginViewController.makeSectionLabel("HOMESERVER MATRIX")
 
     private let usernameField = LoginViewController.makeField(
         placeholder: "Username, @user:beeper.com, atau Email",
@@ -59,10 +62,7 @@ final class LoginViewController: UIViewController {
 
     private let showPasswordButton: UIButton = {
         let b = UIButton(type: .system)
-        b.setTitle("Lihat", for: .normal)
-        b.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
-        b.setTitleColor(Theme.waTealGreen, for: .normal)
-        b.frame = CGRect(x: 0, y: 0, width: 52, height: 34)
+        b.frame = CGRect(x: 0, y: 0, width: 42, height: 34)
         return b
     }()
 
@@ -84,36 +84,45 @@ final class LoginViewController: UIViewController {
         return s
     }()
 
-    private let tipCard: UIView = {
-        let v = UIView()
-        v.backgroundColor = UIColor(red: 232/255, green: 245/255, blue: 241/255, alpha: 1)
-        v.layer.cornerRadius = 12
-        v.translatesAutoresizingMaskIntoConstraints = false
-        return v
-    }()
-
-    private let infoLabel: UILabel = {
-        let l = UILabel()
-        l.text = "Belum punya password Matrix Beeper? Buka app.element.io, pilih server matrix.beeper.com, lalu klik 'Forgot password' untuk membuat password login."
-        l.font = UIFont.systemFont(ofSize: 12)
-        l.textColor = Theme.waHeaderGreen
-        l.numberOfLines = 0
-        l.translatesAutoresizingMaskIntoConstraints = false
-        return l
-    }()
-
     private var isServerExpanded = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 244/255, green: 246/255, blue: 248/255, alpha: 1)
         setupLayout()
         configureInputs()
-        setupKeyboardObservers()
+        setupObservers()
+        applyTheme()
+        animateEntrance()
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyTheme()
+    }
+
+    private func animateEntrance() {
+        logoBadgeView.alpha = 0
+        logoBadgeView.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+        card.alpha = 0
+        card.transform = CGAffineTransform(translationX: 0, y: 18)
+
+        UIView.animate(
+            withDuration: 0.45,
+            delay: 0.05,
+            usingSpringWithDamping: 0.85,
+            initialSpringVelocity: 0.3,
+            options: [.curveEaseOut],
+            animations: {
+                self.logoBadgeView.alpha = 1
+                self.logoBadgeView.transform = .identity
+                self.card.alpha = 1
+                self.card.transform = .identity
+            }
+        )
     }
 
     private func configureInputs() {
@@ -136,7 +145,7 @@ final class LoginViewController: UIViewController {
         passwordField.returnKeyType = .go
         passwordField.delegate = self
 
-        let rightWrapper = UIView(frame: CGRect(x: 0, y: 0, width: 58, height: 34))
+        let rightWrapper = UIView(frame: CGRect(x: 0, y: 0, width: 46, height: 34))
         rightWrapper.addSubview(showPasswordButton)
         passwordField.rightView = rightWrapper
         passwordField.rightViewMode = .always
@@ -158,19 +167,13 @@ final class LoginViewController: UIViewController {
         contentView.addSubview(titleLabel)
         contentView.addSubview(subtitleLabel)
 
-        let card = UIView()
-        card.backgroundColor = .white
         card.layer.cornerRadius = 16
         card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = 0.06
+        card.layer.shadowOpacity = 0.08
         card.layer.shadowOffset = CGSize(width: 0, height: 4)
         card.layer.shadowRadius = 12
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
-
-        let userLabel = makeSectionLabel("AKUN BEEPER / EMAIL")
-        let passLabel = makeSectionLabel("PASSWORD")
-        let serverLabel = makeSectionLabel("HOMESERVER MATRIX")
 
         serverContainer.axis = .vertical
         serverContainer.spacing = 6
@@ -195,9 +198,6 @@ final class LoginViewController: UIViewController {
 
         loginButton.addSubview(spinner)
 
-        contentView.addSubview(tipCard)
-        tipCard.addSubview(infoLabel)
-
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -210,10 +210,10 @@ final class LoginViewController: UIViewController {
             contentView.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
             contentView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
 
-            logoBadgeView.topAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor, constant: 26),
+            logoBadgeView.topAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor, constant: 34),
             logoBadgeView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            logoBadgeView.widthAnchor.constraint(equalToConstant: 64),
-            logoBadgeView.heightAnchor.constraint(equalToConstant: 64),
+            logoBadgeView.widthAnchor.constraint(equalToConstant: 66),
+            logoBadgeView.heightAnchor.constraint(equalToConstant: 66),
 
             titleLabel.topAnchor.constraint(equalTo: logoBadgeView.bottomAnchor, constant: 12),
             titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
@@ -223,9 +223,10 @@ final class LoginViewController: UIViewController {
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
-            card.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 20),
+            card.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 22),
             card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -28),
 
             stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
             stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
@@ -238,25 +239,14 @@ final class LoginViewController: UIViewController {
             loginButton.heightAnchor.constraint(equalToConstant: 48),
 
             spinner.centerYAnchor.constraint(equalTo: loginButton.centerYAnchor),
-            spinner.trailingAnchor.constraint(equalTo: loginButton.trailingAnchor, constant: -16),
-
-            tipCard.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 14),
-            tipCard.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            tipCard.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            tipCard.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -24),
-
-            infoLabel.topAnchor.constraint(equalTo: tipCard.topAnchor, constant: 12),
-            infoLabel.bottomAnchor.constraint(equalTo: tipCard.bottomAnchor, constant: -12),
-            infoLabel.leadingAnchor.constraint(equalTo: tipCard.leadingAnchor, constant: 14),
-            infoLabel.trailingAnchor.constraint(equalTo: tipCard.trailingAnchor, constant: -14)
+            spinner.trailingAnchor.constraint(equalTo: loginButton.trailingAnchor, constant: -16)
         ])
     }
 
-    private func makeSectionLabel(_ text: String) -> UILabel {
+    private static func makeSectionLabel(_ text: String) -> UILabel {
         let l = UILabel()
         l.text = text
         l.font = UIFont.systemFont(ofSize: 11, weight: .bold)
-        l.textColor = Theme.secondaryText
         return l
     }
 
@@ -266,11 +256,8 @@ final class LoginViewController: UIViewController {
         tf.text = text
         tf.isSecureTextEntry = isSecure
         tf.font = UIFont.systemFont(ofSize: 15)
-        tf.textColor = Theme.primaryText
-        tf.backgroundColor = UIColor(red: 247/255, green: 249/255, blue: 250/255, alpha: 1)
         tf.layer.cornerRadius = 10
         tf.layer.borderWidth = 1
-        tf.layer.borderColor = Theme.separatorColor.cgColor
         tf.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
         tf.leftViewMode = .always
         tf.clearButtonMode = .whileEditing
@@ -278,10 +265,38 @@ final class LoginViewController: UIViewController {
         return tf
     }
 
-    private func setupKeyboardObservers() {
+    private func setupObservers() {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        nc.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
+    }
+
+    @objc private func applyTheme() {
+        view.backgroundColor = Theme.groupedBackground
+        card.backgroundColor = Theme.cardBackground
+        titleLabel.textColor = Theme.primaryText
+        subtitleLabel.textColor = Theme.secondaryText
+
+        for label in [userLabel, passLabel, serverLabel] {
+            label.textColor = Theme.secondaryText
+        }
+
+        for field in [usernameField, passwordField, homeServerField] {
+            field.backgroundColor = Theme.inputBackground
+            field.textColor = Theme.primaryText
+            field.layer.borderColor = Theme.separatorColor.cgColor
+            field.keyboardAppearance = Theme.isDark ? .dark : .default
+        }
+
+        updateEyeIcon()
+    }
+
+    private func updateEyeIcon() {
+        let isHidden = passwordField.isSecureTextEntry
+        let icon = IconFactory.eye(visible: !isHidden, size: 20, color: Theme.secondaryText)
+        showPasswordButton.setImage(icon, for: .normal)
+        showPasswordButton.tintColor = Theme.secondaryText
     }
 
     @objc private func handleKeyboard(_ note: Notification) {
@@ -301,7 +316,10 @@ final class LoginViewController: UIViewController {
 
     @objc private func toggleServerField() {
         isServerExpanded.toggle()
-        serverContainer.isHidden = !isServerExpanded
+        UIView.animate(withDuration: 0.22) {
+            self.serverContainer.isHidden = !self.isServerExpanded
+            self.view.layoutIfNeeded()
+        }
         toggleServerButton.setTitle(
             isServerExpanded ? "Sembunyikan server" : "Server: matrix.beeper.com (Ubah)",
             for: .normal
@@ -310,8 +328,7 @@ final class LoginViewController: UIViewController {
 
     @objc private func togglePasswordVisibility() {
         passwordField.isSecureTextEntry.toggle()
-        let title = passwordField.isSecureTextEntry ? "Lihat" : "Tutup"
-        showPasswordButton.setTitle(title, for: .normal)
+        updateEyeIcon()
     }
 
     @objc private func handleLogin() {
@@ -327,14 +344,20 @@ final class LoginViewController: UIViewController {
 
         setLoading(true)
         MatrixService.shared.login(homeServerString: hs, username: user, password: pass) { [weak self] result in
-            self?.setLoading(false)
+            guard let self = self else { return }
+            self.setLoading(false)
             switch result {
             case .success:
-                if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
-                    appDelegate.showChatList(animated: true)
+                UIView.animate(withDuration: 0.18, animations: {
+                    self.card.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+                    self.view.alpha = 0.85
+                }) { _ in
+                    if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
+                        appDelegate.showChatList(animated: true)
+                    }
                 }
             case .failure(let error):
-                self?.showAlert(title: "Gagal Masuk", message: error.localizedDescription)
+                self.showAlert(title: "Gagal Masuk", message: error.localizedDescription)
             }
         }
     }

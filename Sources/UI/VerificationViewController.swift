@@ -7,7 +7,6 @@ final class VerificationViewController: UIViewController {
         let l = UILabel()
         l.text = "Verifikasi Perangkat (E2EE)"
         l.font = UIFont.boldSystemFont(ofSize: 19)
-        l.textColor = Theme.primaryText
         l.textAlignment = .center
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
@@ -16,7 +15,6 @@ final class VerificationViewController: UIViewController {
     private let statusLabel: UILabel = {
         let l = UILabel()
         l.font = UIFont.systemFont(ofSize: 14)
-        l.textColor = Theme.secondaryText
         l.textAlignment = .center
         l.numberOfLines = 0
         l.translatesAutoresizingMaskIntoConstraints = false
@@ -26,7 +24,6 @@ final class VerificationViewController: UIViewController {
     private let emojiLabel: UILabel = {
         let l = UILabel()
         l.font = UIFont.systemFont(ofSize: 22)
-        l.textColor = Theme.primaryText
         l.textAlignment = .center
         l.numberOfLines = 0
         l.translatesAutoresizingMaskIntoConstraints = false
@@ -39,7 +36,7 @@ final class VerificationViewController: UIViewController {
         b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 16)
         b.setTitleColor(.white, for: .normal)
         b.backgroundColor = Theme.waTealGreen
-        b.layer.cornerRadius = 8
+        b.layer.cornerRadius = 10
         b.translatesAutoresizingMaskIntoConstraints = false
         return b
     }()
@@ -48,14 +45,12 @@ final class VerificationViewController: UIViewController {
         let b = UIButton(type: .system)
         b.setTitle("Tutup / Batal", for: .normal)
         b.titleLabel?.font = UIFont.systemFont(ofSize: 15)
-        b.setTitleColor(Theme.secondaryText, for: .normal)
         b.translatesAutoresizingMaskIntoConstraints = false
         return b
     }()
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .white
         setupLayout()
 
         confirmButton.addTarget(self, action: #selector(handleConfirm), for: .touchUpInside)
@@ -67,11 +62,31 @@ final class VerificationViewController: UIViewController {
             name: .matrixVerificationUpdated,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyTheme),
+            name: .themeDidChange,
+            object: nil
+        )
+        applyTheme()
         refreshUI()
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyTheme()
+    }
+
+    @objc private func applyTheme() {
+        view.backgroundColor = Theme.screenBackground
+        titleLabel.textColor = Theme.primaryText
+        statusLabel.textColor = Theme.secondaryText
+        emojiLabel.textColor = Theme.primaryText
+        cancelButton.setTitleColor(Theme.secondaryText, for: .normal)
     }
 
     private func setupLayout() {

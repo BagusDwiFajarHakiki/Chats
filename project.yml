@@ -25,6 +25,7 @@ targets:
       - path: Sources
       - path: Resources/Assets.xcassets
       - path: Resources/LaunchScreen.storyboard
+      - path: Resources/Default-568h@2x.png
     info:
       path: Resources/Info.plist
     settings:
