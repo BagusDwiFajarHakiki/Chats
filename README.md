@@ -16,10 +16,10 @@ Dibangun menggunakan **Swift + UIKit murni** dan **`MatrixSDK 0.23.19`** (menduk
 ## Cara Build `.ipa` di GitHub Actions
 1. Buat repository baru di GitHub dan *push* seluruh isi folder ini ke branch `main` (atau `master`).
 2. Buka tab **Actions** di repository GitHub kamu, lalu jalankan workflow **Build iOS 12 IPA** (otomatis jalan saat `git push` atau bisa manual via **Run workflow**).
-3. Setelah selesai, unduh artifact **`Chats-iOS12-unsigned-ipa`** lalu ekstrak file `Chats-iOS12-unsigned.ipa`.
+3. Setelah selesai, unduh artifact **`Chats`** lalu ekstrak file `Chats.ipa`.
 
 ## Cara Install ke iPhone 5s
-1. Gunakan **Sideloadly** (Windows) atau **AltStore** untuk memasang `Chats-iOS12-unsigned.ipa` ke iPhone 5s dengan Apple ID kamu.
+1. Gunakan **Sideloadly** (Windows) atau **AltStore** untuk memasang `Chats.ipa` ke iPhone 5s dengan Apple ID kamu.
 2. Di iPhone 5s, buka **Settings → General → Device Management / Profiles** dan klik **Trust** pada profil Apple ID-mu.
    *(Catatan: Apple ID gratis perlu re-sign tiap 7 hari, kecuali perangkat sudah jailbreak dengan AppSync).*
 

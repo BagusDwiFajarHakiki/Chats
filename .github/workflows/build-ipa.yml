@@ -54,11 +54,12 @@ jobs:
           mkdir -p build/Payload
           cp -R build/Chats.xcarchive/Products/Applications/Chats.app build/Payload/
           cd build
-          zip -qry Chats-iOS12-unsigned.ipa Payload
+          zip -qry Chats.ipa Payload
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Chats
           path: build/Chats.ipa
+          if-no-files-found: error
           retention-days: 30
