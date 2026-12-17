@@ -4,8 +4,8 @@ final class SettingsViewController: UITableViewController {
 
     private enum Section: Int, CaseIterable {
         case account
-        case chatsBehavior
         case appearance
+        case chatsBehavior
         case session
     }
 
@@ -59,18 +59,18 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .account: return 4
-        case .chatsBehavior: return 1
         case .appearance: return 2
+        case .chatsBehavior: return 1
         case .session: return 2
         }
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch Section(rawValue: section)! {
-        case .account: return "Akun & Enkripsi (Beeper)"
-        case .chatsBehavior: return "Arsip Chat"
+        case .account: return "Akun & Keamanan"
         case .appearance: return "Tampilan"
-        case .session: return "Penyimpanan & Sesi"
+        case .chatsBehavior: return "Chat"
+        case .session: return "Sesi"
         }
     }
 

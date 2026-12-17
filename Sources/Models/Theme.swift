@@ -12,7 +12,7 @@ enum Theme {
 
         var title: String {
             switch self {
-            case .system: return "Otomatis (Ikuti iOS)"
+            case .system: return "Otomatis"
             case .light: return "Terang"
             case .dark: return "Gelap"
             }

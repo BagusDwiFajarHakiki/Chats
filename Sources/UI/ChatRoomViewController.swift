@@ -2869,10 +2869,10 @@ private final class MessageBubbleCell: UITableViewCell {
                 mediaActionButton.tintColor = Theme.waTealGreen
                 if viewOnceOpened {
                     mediaMode = .none
-                    mediaActionButton.setTitle("Foto sekali lihat (Sudah dibuka)", for: .normal)
+                    mediaActionButton.setTitle("Foto sekali lihat (sudah dibuka)", for: .normal)
                 } else {
                     mediaMode = .viewOnceImage
-                    mediaActionButton.setTitle("Foto sekali lihat — Ketuk untuk buka", for: .normal)
+                    mediaActionButton.setTitle("Foto sekali lihat - ketuk untuk buka", for: .normal)
                 }
                 textRowStack.isHidden = true
                 messageLabel.isHidden = true

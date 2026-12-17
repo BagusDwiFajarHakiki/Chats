@@ -19,6 +19,7 @@ final class ChatListViewController: UIViewController {
     private var bannerHeightConstraint: NSLayoutConstraint?
     private var isVisible = false
     private var needsReloadWhenVisible = false
+    private var isTableEditing = false
     private var lastAppliedThemeDark: Bool?
 
     override func viewDidLoad() {
@@ -303,7 +304,7 @@ final class ChatListViewController: UIViewController {
     }
 
     private func applyRoomsUpdate(animated: Bool) {
-        if !isVisible && !activeRooms.isEmpty {
+        if (!isVisible || isTableEditing) && !activeRooms.isEmpty {
             needsReloadWhenVisible = true
             return
         }
@@ -575,6 +576,18 @@ extension ChatListViewController: UITableViewDataSource, UITableViewDelegate {
         }
         pinAction.backgroundColor = Theme.waTealGreen
         return UISwipeActionsConfiguration(actions: [pinAction])
+    }
+
+    func tableView(_ tableView: UITableView, willBeginEditingRowAt indexPath: IndexPath) {
+        isTableEditing = true
+    }
+
+    func tableView(_ tableView: UITableView, didEndEditingRowAt indexPath: IndexPath?) {
+        isTableEditing = false
+        if needsReloadWhenVisible && isVisible {
+            needsReloadWhenVisible = false
+            applyRoomsUpdate(animated: false)
+        }
     }
 
     // Swipe kiri: Arsipkan, Senyapkan, Hapus
