@@ -1932,7 +1932,8 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
                         self.tableView.endUpdates()
                     }
                 }
-            )
+            ),
+            viewController: self
         )
         return cell
     }
@@ -2669,7 +2670,8 @@ private final class MessageBubbleCell: UITableViewCell {
         isPlayingAudio: Bool,
         isSelected: Bool,
         isReadByOther: Bool,
-        callbacks: MessageBubbleCallbacks
+        callbacks: MessageBubbleCallbacks,
+        viewController: UIViewController
     ) {
         self.callbacks = callbacks
         self.currentEventId = event.eventId
@@ -3031,7 +3033,7 @@ private final class MessageBubbleCell: UITableViewCell {
                 textRowStack: textRowStack,
                 messageLabel: messageLabel,
                 noticeIconView: noticeIconView,
-                viewController: self
+                viewController: viewController
             )
             return
         }
