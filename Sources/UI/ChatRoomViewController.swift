@@ -1569,7 +1569,7 @@ final class ChatRoomViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "Batal", style: .cancel))
         alert.addAction(UIAlertAction(title: "Hapus", style: .destructive) { [weak self] _ in
             guard let self = self else { return }
-            if event.sentState != MXEventSentStateSent {
+            if event.sentState != MXEventSentStateSent || event.isLocalEvent() {
                 self.room.cancelSendingOperation(eventId)
                 self.room.removePendingLocalEcho(eventId)
                 if let idx = self.events.firstIndex(where: { $0.eventId == eventId || $0 === event }) {
@@ -1585,25 +1585,25 @@ final class ChatRoomViewController: UIViewController {
                 return
             }
 
-            self.room.redactEvent(eventId, reason: nil) { [weak self] response in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    switch response {
-                    case .success:
-                        if let idx = self.events.firstIndex(where: { $0.eventId == eventId }) {
-                            self.events[idx].redactedBecause = [
-                                "sender": MatrixService.shared.session?.myUserId ?? ""
-                            ]
-                            if idx < self.tableView.numberOfRows(inSection: 0) {
-                                self.tableView.reloadRows(at: [IndexPath(row: idx, section: 0)], with: .fade)
-                            } else {
-                                self.tableView.reloadData()
-                            }
+            MatrixService.shared.redactEvent(eventId: eventId, inRoom: self.room.roomId, reason: nil) { [weak self] result in
+                guard let self = self else { return }
+                switch result {
+                case .success:
+                    let redactionMarker: [String: Any] = [
+                        "sender": MatrixService.shared.session?.myUserId ?? ""
+                    ]
+                    self.eventsById[eventId]?.redactedBecause = redactionMarker
+                    if let idx = self.events.firstIndex(where: { $0.eventId == eventId }) {
+                        self.events[idx].redactedBecause = redactionMarker
+                        if idx < self.tableView.numberOfRows(inSection: 0) {
+                            self.tableView.reloadRows(at: [IndexPath(row: idx, section: 0)], with: .fade)
+                        } else {
+                            self.tableView.reloadData()
                         }
-                        NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
-                    case .failure(let error):
-                        self.showAlert(title: "Gagal Hapus", message: error.localizedDescription)
                     }
+                    NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                case .failure(let error):
+                    self.showAlert(title: "Gagal Hapus", message: error.localizedDescription)
                 }
             }
         })
@@ -2036,6 +2036,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
     private let loopingGifView = LoopingVideoView()
     private var loopingGifHeightConstraint: NSLayoutConstraint?
+    private var loopingGifWidthConstraint: NSLayoutConstraint?
 
     private let mediaActionButton = UIButton(type: .system)
     private var mediaButtonHeightConstraint: NSLayoutConstraint?
@@ -2181,13 +2182,14 @@ private final class MessageBubbleCell: UITableViewCell {
         bubbleView.layer.shadowOpacity = 0.06
         bubbleView.layer.shadowOffset = CGSize(width: 0, height: 1)
         bubbleView.layer.shadowRadius = 1.5
-        bubbleView.setContentHuggingPriority(.required, for: .horizontal)
+        bubbleView.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         bubbleView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(bubbleView)
 
         senderLabel.font = UIFont.boldSystemFont(ofSize: 12.5)
         senderLabel.numberOfLines = 1
-        senderLabel.setContentHuggingPriority(.required, for: .horizontal)
+        senderLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        senderLabel.setContentCompressionResistancePriority(UILayoutPriority(751), for: .horizontal)
 
         replyCardView.layer.cornerRadius = 8
         replyCardView.clipsToBounds = true
@@ -2238,16 +2240,22 @@ private final class MessageBubbleCell: UITableViewCell {
         gifBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
         messageImageView.addSubview(gifBadgeLabel)
 
-        let imgHeight = messageImageView.heightAnchor.constraint(equalToConstant: 170)
-        let imgWidth = messageImageView.widthAnchor.constraint(lessThanOrEqualToConstant: 215)
+        let imgHeight = messageImageView.heightAnchor.constraint(equalToConstant: 0)
+        imgHeight.priority = UILayoutPriority(999)
+        let imgWidth = messageImageView.widthAnchor.constraint(equalToConstant: 0)
+        imgWidth.priority = UILayoutPriority(999)
         imageHeightConstraint = imgHeight
         imageWidthConstraint = imgWidth
 
         loopingGifView.translatesAutoresizingMaskIntoConstraints = false
         loopingGifView.isUserInteractionEnabled = true
         loopingGifView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleVideoGifTap)))
-        let gifHeight = loopingGifView.heightAnchor.constraint(equalToConstant: 170)
+        let gifHeight = loopingGifView.heightAnchor.constraint(equalToConstant: 0)
+        gifHeight.priority = UILayoutPriority(999)
+        let gifWidth = loopingGifView.widthAnchor.constraint(equalToConstant: 0)
+        gifWidth.priority = UILayoutPriority(999)
         loopingGifHeightConstraint = gifHeight
+        loopingGifWidthConstraint = gifWidth
 
         let videoGifBadge = UILabel()
         videoGifBadge.text = "GIF"
@@ -2278,12 +2286,16 @@ private final class MessageBubbleCell: UITableViewCell {
         mediaActionButton.contentHorizontalAlignment = .left
         mediaActionButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         mediaActionButton.addTarget(self, action: #selector(handleMediaButtonTap), for: .touchUpInside)
+        mediaActionButton.setContentCompressionResistancePriority(UILayoutPriority(900), for: .horizontal)
         let mediaBtnHeight = mediaActionButton.heightAnchor.constraint(equalToConstant: 36)
         mediaButtonHeightConstraint = mediaBtnHeight
 
         messageLabel.textColor = Theme.primaryText
         messageLabel.numberOfLines = 0
-        messageLabel.setContentHuggingPriority(.required, for: .horizontal)
+        messageLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        messageLabel.setContentCompressionResistancePriority(UILayoutPriority(751), for: .horizontal)
+        messageLabel.setContentHuggingPriority(.required, for: .vertical)
+        messageLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         linkPreviewCard.backgroundColor = UIColor(white: 0.95, alpha: 0.9)
         linkPreviewCard.layer.cornerRadius = 8
@@ -2355,7 +2367,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
         bubbleStack.axis = .vertical
         bubbleStack.spacing = 5
-        bubbleStack.setContentHuggingPriority(.required, for: .horizontal)
+        bubbleStack.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         bubbleStack.translatesAutoresizingMaskIntoConstraints = false
         bubbleStack.addArrangedSubview(senderLabel)
         bubbleStack.addArrangedSubview(replyCardView)
@@ -2423,6 +2435,7 @@ private final class MessageBubbleCell: UITableViewCell {
             imgHeight,
             imgWidth,
             gifHeight,
+            gifWidth,
             mediaBtnHeight
         ])
     }
@@ -2536,8 +2549,10 @@ private final class MessageBubbleCell: UITableViewCell {
         messageImageView.backgroundColor = UIColor(white: 0.92, alpha: 1)
         gifBadgeLabel.isHidden = true
         imageHeightConstraint?.constant = 0
+        imageWidthConstraint?.constant = 0
         loopingGifView.isHidden = true
         loopingGifHeightConstraint?.constant = 0
+        loopingGifWidthConstraint?.constant = 0
         mediaActionButton.isHidden = true
         mediaActionButton.setTitle(nil, for: .normal)
         mediaButtonHeightConstraint?.constant = 0
@@ -2604,6 +2619,7 @@ private final class MessageBubbleCell: UITableViewCell {
             messageImageView.contentMode = .scaleAspectFit
             messageImageView.backgroundColor = .clear
             imageHeightConstraint?.constant = 148
+            imageWidthConstraint?.constant = 148
             messageLabel.isHidden = true
 
             let expectedId = event.eventId
@@ -2634,7 +2650,8 @@ private final class MessageBubbleCell: UITableViewCell {
             gifBadgeLabel.isHidden = !isGif
             messageImageView.isHidden = false
             messageImageView.image = nil
-            imageHeightConstraint?.constant = 170
+            imageHeightConstraint?.constant = 175
+            imageWidthConstraint?.constant = 215
 
             let expectedId = event.eventId
             MatrixService.shared.loadImage(for: event) { [weak self] img in
@@ -2676,6 +2693,7 @@ private final class MessageBubbleCell: UITableViewCell {
             if isGifVideo && !isViewOnce {
                 loopingGifView.isHidden = false
                 loopingGifHeightConstraint?.constant = 170
+                loopingGifWidthConstraint?.constant = 215
                 messageLabel.isHidden = true
                 let expectedId = event.eventId
                 MatrixService.shared.loadMediaFile(for: event, preferredExtension: "mp4") { [weak self] url in

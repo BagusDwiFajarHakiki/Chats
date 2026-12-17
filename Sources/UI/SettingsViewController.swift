@@ -22,7 +22,15 @@ final class SettingsViewController: UITableViewController {
         title = "Pengaturan"
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .chatPreferencesDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .matrixVerificationUpdated, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .matrixKeysRestored, object: nil)
         applyTheme()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        MatrixService.shared.refreshCrossSigningState()
+        tableView.reloadData()
     }
 
     deinit {

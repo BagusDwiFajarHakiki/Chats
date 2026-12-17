@@ -1,5 +1,6 @@
 import UIKit
 import ImageIO
+import CommonCrypto
 import MatrixSDK
 import SDWebImage
 
@@ -68,16 +69,23 @@ final class MatrixService {
     }
 
     var isCurrentDeviceVerified: Bool {
-        guard let session = session,
-              let crypto = session.crypto,
-              let userId = session.myUserId,
-              let deviceId = session.myDeviceId else {
+        guard let crypto = session?.crypto else {
             return false
         }
-        if let info = crypto.device(withDeviceId: deviceId, ofUser: userId) {
-            return info.trustLevel.isVerified
+        // Gunakan status cross-signing (bukan trustLevel.isVerified lokal yang selalu true untuk device sendiri)
+        if let crossSigning = crypto.crossSigning {
+            return crossSigning.canTrustCrossSigning
         }
         return false
+    }
+
+    func refreshCrossSigningState() {
+        guard let crossSigning = session?.crypto?.crossSigning else { return }
+        crossSigning.refreshState(success: { _ in
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+            }
+        }, failure: nil)
     }
 
     private init() {
@@ -222,8 +230,10 @@ final class MatrixService {
         case .success:
             lastSyncErrorMessage = nil
             configureUnverifiedDevicePolicy()
+            refreshCrossSigningState()
             ChatPreferences.shared.syncFromServerAccountData(session)
             ChatPreferences.shared.syncPushRulesUpdated(session)
+            prewarmRoomDisplayNames()
             restoreSavedKeyBackupIfNeeded()
             decryptLatestRoomPreviewsIfNeeded()
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
@@ -383,11 +393,16 @@ final class MatrixService {
 
     private func handleIncomingVerificationRequest(_ request: MXKeyVerificationRequest) {
         guard request.state == MXKeyVerificationRequestStatePending else { return }
+        // Abaikan jika request berasal dari device ini sendiri
+        guard !request.isFromMyDevice else { return }
         activeVerificationRequest = request
         lastVerificationErrorMessage = nil
-        request.accept(withMethods: [MXKeyVerificationMethodSAS], success: {
+        request.accept(withMethods: [MXKeyVerificationMethodSAS], success: { [weak self] in
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+                if request.state == MXKeyVerificationRequestStateReady {
+                    self?.scheduleFallbackBeginSAS(for: request, delay: 1.2)
+                }
             }
         }, failure: { [weak self] error in
             DispatchQueue.main.async {
@@ -398,18 +413,19 @@ final class MatrixService {
     }
 
     private func handleVerificationRequestDidChange(_ request: MXKeyVerificationRequest) {
-        guard request.requestId == activeVerificationRequest?.requestId || activeVerificationRequest == nil else { return }
+        let currentState = activeVerificationRequest?.state
+        let currentIsFinished = currentState == MXKeyVerificationRequestStateCancelled
+            || currentState == MXKeyVerificationRequestStateCancelledByMe
+            || currentState == MXKeyVerificationRequestStateExpired
+        guard request.requestId == activeVerificationRequest?.requestId || activeVerificationRequest == nil || currentIsFinished else {
+            return
+        }
         activeVerificationRequest = request
         switch request.state {
         case MXKeyVerificationRequestStateReady:
-            if activeSASTransaction == nil && request.isFromMyDevice {
-                // Tunggu sejenak agar tidak bentrok jika partner mengirim start duluan
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                    guard let self = self,
-                          self.activeSASTransaction == nil,
-                          request.state == MXKeyVerificationRequestStateReady else { return }
-                    self.beginSAS(from: request)
-                }
+            if activeSASTransaction == nil {
+                let delay: TimeInterval = request.isFromMyDevice ? 0.5 : 1.2
+                scheduleFallbackBeginSAS(for: request, delay: delay)
             }
             NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
         case MXKeyVerificationRequestStateCancelled, MXKeyVerificationRequestStateCancelledByMe:
@@ -420,6 +436,16 @@ final class MatrixService {
             NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
         default:
             NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+        }
+    }
+
+    private func scheduleFallbackBeginSAS(for request: MXKeyVerificationRequest, delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self,
+                  self.activeSASTransaction == nil,
+                  self.activeVerificationRequest?.requestId == request.requestId,
+                  request.state == MXKeyVerificationRequestStateReady else { return }
+            self.beginSAS(from: request)
         }
     }
 
@@ -449,6 +475,15 @@ final class MatrixService {
             incoming.accept()
         }
         activeSASTransaction = tx
+        if tx.state == MXSASTransactionStateVerified {
+            refreshCrossSigningState()
+            restoreSavedKeyBackupIfNeeded()
+            _ = session?.crypto?.backup?.forceRefresh(nil, failure: nil)
+            cachedLastPreviews.removeAll()
+            resetSummaryAttempted.removeAll()
+            NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+            NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+        }
     }
 
     func configureUnverifiedDevicePolicy(for room: MXRoom? = nil) {
@@ -473,34 +508,60 @@ final class MatrixService {
             return
         }
 
-        activeSASTransaction = nil
-        activeVerificationRequest = nil
-        lastVerificationErrorMessage = nil
+        cancelActiveVerification()
 
-        crypto.keyVerificationManager.requestVerificationByToDevice(
-            withUserId: userId,
-            deviceIds: nil,
-            methods: [MXKeyVerificationMethodSAS],
-            success: { [weak self] request in
-                DispatchQueue.main.async {
-                    self?.activeVerificationRequest = request
-                    if request.state == MXKeyVerificationRequestStateReady {
-                        self?.beginSAS(from: request)
+        let startRequest: () -> Void = { [weak self] in
+            crypto.keyVerificationManager.requestVerificationByToDevice(
+                withUserId: userId,
+                deviceIds: nil,
+                methods: [MXKeyVerificationMethodSAS],
+                success: { [weak self] request in
+                    DispatchQueue.main.async {
+                        self?.activeVerificationRequest = request
+                        if request.state == MXKeyVerificationRequestStateReady {
+                            self?.scheduleFallbackBeginSAS(for: request, delay: 0.5)
+                        }
+                        NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+                        completion(.success(()))
                     }
-                    NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
-                    completion(.success(()))
+                },
+                failure: { error in
+                    DispatchQueue.main.async {
+                        completion(.failure(error))
+                    }
                 }
-            },
-            failure: { error in
-                DispatchQueue.main.async {
-                    completion(.failure(error))
+            )
+        }
+
+        crypto.keyVerificationManager.transactions { existing in
+            let active = existing.filter { tx in
+                if let sas = tx as? MXSASTransaction {
+                    return sas.state != MXSASTransactionStateVerified
+                        && sas.state != MXSASTransactionStateCancelled
+                        && sas.state != MXSASTransactionStateCancelledByMe
+                        && sas.state != MXSASTransactionStateError
                 }
+                return true
             }
-        )
+            if active.isEmpty {
+                DispatchQueue.main.async { startRequest() }
+                return
+            }
+            for tx in active {
+                tx.cancel(with: MXTransactionCancelCode.user())
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                startRequest()
+            }
+        }
     }
 
     func cancelActiveVerification() {
-        if let tx = activeSASTransaction, tx.state != MXSASTransactionStateVerified {
+        if let tx = activeSASTransaction,
+           tx.state != MXSASTransactionStateVerified,
+           tx.state != MXSASTransactionStateCancelled,
+           tx.state != MXSASTransactionStateCancelledByMe,
+           tx.state != MXSASTransactionStateError {
             tx.cancel(with: MXTransactionCancelCode.user())
         }
         if let req = activeVerificationRequest,
@@ -536,6 +597,7 @@ final class MatrixService {
                         DispatchQueue.main.async {
                             self?.cachedLastPreviews.removeAll()
                             self?.resetSummaryAttempted.removeAll()
+                            self?.refreshCrossSigningState()
                             NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
                             NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
                             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
@@ -703,7 +765,9 @@ final class MatrixService {
                 DispatchQueue.main.async {
                     self?.cachedLastPreviews.removeAll()
                     self?.resetSummaryAttempted.removeAll()
+                    self?.refreshCrossSigningState()
                     NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                    NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
                     NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                     completion(.success("Berhasil memulihkan \(imported) dari \(total) kunci pesan."))
                 }
@@ -748,7 +812,10 @@ final class MatrixService {
             if Theme.hideSpaces && summary.roomType == .space {
                 return false
             }
-            if Theme.hideEmptyRooms && summary.lastMessage == nil && summary.membership != .invite {
+            if summary.lastMessage == nil
+                && summary.membership != .invite
+                && summary.membersCount.joined <= 1
+                && (summary.displayname?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
                 return false
             }
 
@@ -787,7 +854,10 @@ final class MatrixService {
 
     private func isBridgeBotName(_ name: String) -> Bool {
         let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower.contains("whatsapp bridge bot") || lower == "whatsappbot" || lower == "whatsapp bridge"
+        return lower.contains("whatsapp bridge bot")
+            || lower == "whatsappbot"
+            || lower == "whatsapp bridge"
+            || lower == "empty room"
     }
 
     private func isBridgeBotUserId(_ userId: String) -> Bool {
@@ -797,12 +867,15 @@ final class MatrixService {
 
     func displayName(for room: MXRoom) -> String {
         let rawName = room.summary?.displayname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !rawName.isEmpty && !isBridgeBotName(rawName) {
-            cachedRoomDisplayNames[room.roomId] = rawName
-            return rawName
+        if !rawName.isEmpty && !isBridgeBotName(rawName) && !rawName.hasPrefix("!") {
+            let clean = stripMXIDDisambiguation(rawName)
+            if !clean.isEmpty && !isBridgeBotName(clean) {
+                cachedRoomDisplayNames[room.roomId] = clean
+                return clean
+            }
         }
 
-        if let cached = cachedRoomDisplayNames[room.roomId], !cached.isEmpty {
+        if let cached = cachedRoomDisplayNames[room.roomId], !cached.isEmpty, !isBridgeBotName(cached) {
             return cached
         }
 
@@ -814,8 +887,35 @@ final class MatrixService {
             }
         }
 
+        if let state = cachedRoomStates[room.roomId] {
+            let myId = session?.myUserId?.lowercased()
+            for member in (state.members.members ?? []) {
+                guard let uid = member.userId, uid.lowercased() != myId, !isBridgeBotUserId(uid) else { continue }
+                let resolved = cleanDisplayName(for: uid, in: room, roomState: state)
+                if !resolved.isEmpty && !isBridgeBotName(resolved) {
+                    cachedRoomDisplayNames[room.roomId] = resolved
+                    return resolved
+                }
+            }
+        }
+
         loadRoomMembersAndTitle(for: room)
-        return rawName.isEmpty ? room.roomId : rawName
+        return (!rawName.isEmpty && !rawName.hasPrefix("!")) ? rawName : "Memuat kontak..."
+    }
+
+    private func prewarmRoomDisplayNames() {
+        guard let rooms = session?.rooms else { return }
+        var warmed = 0
+        for room in rooms {
+            guard let summary = room.summary, summary.membership == .join || summary.membership == .invite else { continue }
+            if summary.hiddenFromUser || summary.isConferenceUserRoom || summary.roomType == .space { continue }
+            let rawName = summary.displayname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if rawName.isEmpty || isBridgeBotName(rawName) || rawName.hasPrefix("!") {
+                loadRoomMembersAndTitle(for: room)
+                warmed += 1
+                if warmed >= 40 { break }
+            }
+        }
     }
 
     func cacheRoomState(_ state: MXRoomState?, forRoomId roomId: String) {
@@ -858,33 +958,67 @@ final class MatrixService {
     private func loadRoomMembersAndTitle(for room: MXRoom) {
         guard !loadedStateRooms.contains(room.roomId) else { return }
         loadedStateRooms.insert(room.roomId)
-        let myId = session?.myUserId
+        let myId = session?.myUserId?.lowercased()
+
+        let applyMembers: ([MXRoomMember], MXRoomState?) -> Bool = { [weak self] members, state in
+            guard let self = self else { return false }
+            var foundTitle: String?
+            var fallbackUserIdTitle: String?
+            for member in members {
+                guard let uid = member.userId else { continue }
+                if let name = member.displayname, !name.isEmpty {
+                    self.cachedUserDisplayNames[uid] = self.stripMXIDDisambiguation(name)
+                }
+                if let av = member.avatarUrl, !av.isEmpty {
+                    self.resolvedUserAvatarUrls[uid] = av
+                }
+                guard uid.lowercased() != myId, !self.isBridgeBotUserId(uid) else { continue }
+                if let name = member.displayname?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !name.isEmpty,
+                   !self.isBridgeBotName(name) {
+                    foundTitle = self.stripMXIDDisambiguation(name)
+                    break
+                } else if fallbackUserIdTitle == nil {
+                    let candidate = self.cleanDisplayName(for: uid, in: room, roomState: state)
+                    if !candidate.isEmpty && candidate != "Pengguna" && !self.isBridgeBotName(candidate) {
+                        fallbackUserIdTitle = candidate
+                    }
+                }
+            }
+            if let resolved = foundTitle ?? fallbackUserIdTitle, !resolved.isEmpty {
+                self.cachedRoomDisplayNames[room.roomId] = resolved
+                return true
+            }
+            return false
+        }
+
         room.state { [weak self] state in
             guard let self = self, let state = state else { return }
             self.cacheRoomState(state, forRoomId: room.roomId)
             var changed = false
             if let stateName = state.name?.trimmingCharacters(in: .whitespacesAndNewlines),
                !stateName.isEmpty,
-               !self.isBridgeBotName(stateName) {
+               !self.isBridgeBotName(stateName),
+               !stateName.hasPrefix("!") {
                 self.cachedRoomDisplayNames[room.roomId] = self.stripMXIDDisambiguation(stateName)
                 changed = true
             }
 
-            for member in (state.members.members ?? []) {
-                guard let uid = member.userId else { continue }
-                if !changed,
-                   uid != myId,
-                   !self.isBridgeBotUserId(uid),
-                   let name = member.displayname?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !name.isEmpty,
-                   !self.isBridgeBotName(name) {
-                    self.cachedRoomDisplayNames[room.roomId] = self.stripMXIDDisambiguation(name)
-                    changed = true
-                }
+            if !changed {
+                changed = applyMembers(state.members.members ?? [], state)
             }
             if changed {
                 self.scheduleRoomsUpdatedNotification()
+                return
             }
+
+            // Jika masih kosong (karena sync lazy-loading pasca login), ambil daftar member lengkap dari server
+            room.members({ [weak self] roomMembers in
+                guard let self = self, let list = roomMembers?.members else { return }
+                if applyMembers(list, state) {
+                    self.scheduleRoomsUpdatedNotification()
+                }
+            }, lazyLoadedMembers: nil, failure: nil)
         }
     }
 
@@ -1562,6 +1696,31 @@ final class MatrixService {
             }
         }
 
+        let tryThumbnailFallback: () -> Void = { [weak self] in
+            if let thumbFile = infoDict?["thumbnail_file"] as? [AnyHashable: Any],
+               let thumbMxc = thumbFile["url"] as? String, thumbMxc.hasPrefix("mxc://") {
+                self?.downloadAuthenticatedMedia(mxcUrl: thumbMxc, encryptedFileDict: thumbFile, completion: { localURL in
+                    if let localURL = localURL {
+                        finishWithPath(localURL.path)
+                    } else {
+                        DispatchQueue.main.async { completion(nil) }
+                    }
+                })
+                return
+            }
+            if let thumbMxc = infoDict?["thumbnail_url"] as? String, thumbMxc.hasPrefix("mxc://") {
+                self?.downloadAuthenticatedMedia(mxcUrl: thumbMxc, encryptedFileDict: nil, completion: { localURL in
+                    if let localURL = localURL {
+                        finishWithPath(localURL.path)
+                    } else {
+                        DispatchQueue.main.async { completion(nil) }
+                    }
+                })
+                return
+            }
+            DispatchQueue.main.async { completion(nil) }
+        }
+
         if let fileDict = content["file"] as? [AnyHashable: Any],
            let encryptedFile = MXEncryptedContentFile(fromJSON: fileDict) {
             mediaManager.downloadEncryptedMedia(
@@ -1572,11 +1731,22 @@ final class MatrixService {
                     if let path = path {
                         finishWithPath(path)
                     } else {
-                        DispatchQueue.main.async { completion(nil) }
+                        tryThumbnailFallback()
                     }
                 },
-                failure: { _ in
-                    DispatchQueue.main.async { completion(nil) }
+                failure: { [weak self] _ in
+                    // Fallback ke endpoint Authenticated Media MSC3916 (/_matrix/client/v1/media/download) + dekripsi AES-CTR
+                    if let mxcUrl = (fileDict["url"] as? String) ?? encryptedFile.url, mxcUrl.hasPrefix("mxc://") {
+                        self?.downloadAuthenticatedMedia(mxcUrl: mxcUrl, encryptedFileDict: fileDict) { localURL in
+                            if let localURL = localURL {
+                                finishWithPath(localURL.path)
+                            } else {
+                                tryThumbnailFallback()
+                            }
+                        }
+                    } else {
+                        tryThumbnailFallback()
+                    }
                 }
             )
             return
@@ -1595,7 +1765,7 @@ final class MatrixService {
                         return
                     }
                 }
-                DispatchQueue.main.async { completion(nil) }
+                tryThumbnailFallback()
                 return
             }
 
@@ -1607,17 +1777,259 @@ final class MatrixService {
                     if let path = path {
                         finishWithPath(path)
                     } else {
-                        DispatchQueue.main.async { completion(nil) }
+                        tryThumbnailFallback()
                     }
                 },
-                failure: { _ in
-                    DispatchQueue.main.async { completion(nil) }
+                failure: { [weak self] _ in
+                    self?.downloadAuthenticatedMedia(mxcUrl: mxcUrl, encryptedFileDict: nil) { localURL in
+                        if let localURL = localURL {
+                            finishWithPath(localURL.path)
+                        } else {
+                            tryThumbnailFallback()
+                        }
+                    }
                 }
             )
             return
         }
 
-        completion(nil)
+        tryThumbnailFallback()
+    }
+
+    private func downloadAuthenticatedMedia(mxcUrl: String, encryptedFileDict: [AnyHashable: Any]?, completion: @escaping (URL?) -> Void) {
+        guard let credentials = session?.matrixRestClient.credentials ?? CredentialStore.load(),
+              let homeServer = credentials.homeServer,
+              let token = credentials.accessToken,
+              mxcUrl.hasPrefix("mxc://") else {
+            completion(nil)
+            return
+        }
+
+        let stripped = String(mxcUrl.dropFirst("mxc://".count))
+        let parts = stripped.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: true)
+        guard parts.count == 2 else {
+            completion(nil)
+            return
+        }
+
+        let serverName = String(parts[0])
+        let mediaId = String(parts[1])
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encServer = serverName.addingPercentEncoding(withAllowedCharacters: allowed) ?? serverName
+        let encMedia = mediaId.addingPercentEncoding(withAllowedCharacters: allowed) ?? mediaId
+        let base = normalizeHomeServerURL(homeServer)
+
+        let candidateURLs = [
+            "\(base)/_matrix/client/v1/media/download/\(encServer)/\(encMedia)",
+            "\(base)/_matrix/media/v3/download/\(encServer)/\(encMedia)",
+            "\(base)/_matrix/media/r0/download/\(encServer)/\(encMedia)"
+        ]
+
+        func attempt(index: Int) {
+            guard index < candidateURLs.count, let url = URL(string: candidateURLs[index]) else {
+                completion(nil)
+                return
+            }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 25
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+            URLSession.shared.dataTask(with: req) { [weak self] data, response, _ in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(status), let rawData = data, !rawData.isEmpty else {
+                    attempt(index: index + 1)
+                    return
+                }
+
+                let finalData: Data
+                if let fileDict = encryptedFileDict {
+                    guard let decrypted = self?.decryptMatrixEncryptedFile(data: rawData, fileDict: fileDict) else {
+                        attempt(index: index + 1)
+                        return
+                    }
+                    finalData = decrypted
+                } else {
+                    finalData = rawData
+                }
+
+                let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                    ?? FileManager.default.temporaryDirectory
+                let fileName = "auth_media_\(mediaId.replacingOccurrences(of: "/", with: "_")).bin"
+                let outURL = cacheDir.appendingPathComponent(fileName)
+                do {
+                    try finalData.write(to: outURL, options: .atomic)
+                    completion(outURL)
+                } catch {
+                    completion(nil)
+                }
+            }.resume()
+        }
+
+        attempt(index: 0)
+    }
+
+    private func decodeUnpaddedBase64(_ string: String, urlSafe: Bool = false) -> Data? {
+        var b64 = string
+        if urlSafe {
+            b64 = b64.replacingOccurrences(of: "-", with: "+")
+                     .replacingOccurrences(of: "_", with: "/")
+        }
+        let rem = b64.count % 4
+        if rem != 0 {
+            b64 += String(repeating: "=", count: 4 - rem)
+        }
+        return Data(base64Encoded: b64)
+    }
+
+    private func decryptMatrixEncryptedFile(data: Data, fileDict: [AnyHashable: Any]) -> Data? {
+        guard let keyObj = fileDict["key"] as? [AnyHashable: Any],
+              let kStr = keyObj["k"] as? String,
+              let ivStr = fileDict["iv"] as? String,
+              let keyData = decodeUnpaddedBase64(kStr, urlSafe: true),
+              let ivData = decodeUnpaddedBase64(ivStr, urlSafe: false),
+              keyData.count == kCCKeySizeAES256,
+              ivData.count == kCCBlockSizeAES128 else {
+            return nil
+        }
+
+        if let hashes = fileDict["hashes"] as? [AnyHashable: Any],
+           let expectedSha = hashes["sha256"] as? String,
+           let expectedData = decodeUnpaddedBase64(expectedSha, urlSafe: false) {
+            var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+            data.withUnsafeBytes { ptr in
+                _ = CC_SHA256(ptr.baseAddress, CC_LONG(data.count), &digest)
+            }
+            if Data(digest) != expectedData {
+                return nil
+            }
+        }
+
+        var cryptor: CCCryptorRef?
+        let createStatus = keyData.withUnsafeBytes { keyPtr in
+            ivData.withUnsafeBytes { ivPtr in
+                CCCryptorCreateWithMode(
+                    CCOperation(kCCDecrypt),
+                    CCMode(kCCModeCTR),
+                    CCAlgorithm(kCCAlgorithmAES),
+                    CCPadding(ccNoPadding),
+                    ivPtr.baseAddress,
+                    keyPtr.baseAddress,
+                    keyData.count,
+                    nil,
+                    0,
+                    0,
+                    CCModeOptions(kCCModeOptionCTR_BE),
+                    &cryptor
+                )
+            }
+        }
+        guard createStatus == kCCSuccess, let cryptorRef = cryptor else {
+            return nil
+        }
+        defer { CCCryptorRelease(cryptorRef) }
+
+        let outputCapacity = data.count + kCCBlockSizeAES128
+        var output = Data(count: outputCapacity)
+        var outLength: size_t = 0
+        let updateStatus = output.withUnsafeMutableBytes { outPtr in
+            data.withUnsafeBytes { inPtr in
+                CCCryptorUpdate(
+                    cryptorRef,
+                    inPtr.baseAddress,
+                    data.count,
+                    outPtr.baseAddress,
+                    outputCapacity,
+                    &outLength
+                )
+            }
+        }
+        guard updateStatus == kCCSuccess else {
+            return nil
+        }
+
+        var finalLength: size_t = 0
+        let finalStatus = output.withUnsafeMutableBytes { outPtr in
+            CCCryptorFinal(
+                cryptorRef,
+                outPtr.baseAddress?.advanced(by: outLength),
+                outputCapacity - outLength,
+                &finalLength
+            )
+        }
+        guard finalStatus == kCCSuccess else {
+            return nil
+        }
+        output.count = outLength + finalLength
+        return output
+    }
+
+    // MARK: - Redact / Hapus Pesan (Spec Matrix PUT v3/r0 dengan txnId)
+
+    func redactEvent(eventId: String, inRoom roomId: String, reason: String? = nil, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let credentials = session?.matrixRestClient.credentials ?? CredentialStore.load(),
+              let homeServer = credentials.homeServer,
+              let token = credentials.accessToken else {
+            let err = NSError(domain: "Chats", code: -5, userInfo: [NSLocalizedDescriptionKey: "Sesi belum siap untuk menghapus pesan."])
+            completion(.failure(err))
+            return
+        }
+
+        let base = normalizeHomeServerURL(homeServer)
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encRoom = roomId.addingPercentEncoding(withAllowedCharacters: allowed) ?? roomId
+        let encEvent = eventId.addingPercentEncoding(withAllowedCharacters: allowed) ?? eventId
+        let txnId = "chats_del_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6))"
+
+        var bodyDict: [String: Any] = [:]
+        if let reason = reason, !reason.isEmpty {
+            bodyDict["reason"] = reason
+        }
+        let bodyData = (try? JSONSerialization.data(withJSONObject: bodyDict)) ?? Data("{}".utf8)
+
+        func perform(apiVersion: String, allowFallback: Bool) {
+            guard let url = URL(string: "\(base)/_matrix/client/\(apiVersion)/rooms/\(encRoom)/redact/\(encEvent)/\(txnId)") else {
+                DispatchQueue.main.async {
+                    completion(.failure(NSError(domain: "Chats", code: -6, userInfo: [NSLocalizedDescriptionKey: "URL redact tidak valid."])))
+                }
+                return
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = "PUT"
+            req.timeoutInterval = 20
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = bodyData
+
+            URLSession.shared.dataTask(with: req) { data, response, error in
+                if let error = error {
+                    DispatchQueue.main.async { completion(.failure(error)) }
+                    return
+                }
+                let http = response as? HTTPURLResponse
+                let status = http?.statusCode ?? 0
+                if (200..<300).contains(status) {
+                    DispatchQueue.main.async { completion(.success(())) }
+                    return
+                }
+                if allowFallback && (status == 404 || status == 405) {
+                    perform(apiVersion: "r0", allowFallback: false)
+                    return
+                }
+                var message = "Server menolak penghapusan pesan (HTTP \(status))."
+                if let data = data,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let serverMsg = json["error"] as? String, !serverMsg.isEmpty {
+                    message = serverMsg
+                }
+                DispatchQueue.main.async {
+                    completion(.failure(NSError(domain: "Chats", code: status, userInfo: [NSLocalizedDescriptionKey: message])))
+                }
+            }.resume()
+        }
+
+        perform(apiVersion: "v3", allowFallback: true)
     }
 
     // MARK: - View-Once Helpers

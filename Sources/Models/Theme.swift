@@ -113,7 +113,7 @@ enum Theme {
 
     static var hideEmptyRooms: Bool {
         get {
-            if UserDefaults.standard.object(forKey: hideEmptyRoomsKey) == nil { return true }
+            if UserDefaults.standard.object(forKey: hideEmptyRoomsKey) == nil { return false }
             return UserDefaults.standard.bool(forKey: hideEmptyRoomsKey)
         }
         set {

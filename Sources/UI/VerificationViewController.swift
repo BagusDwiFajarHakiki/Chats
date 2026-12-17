@@ -49,6 +49,8 @@ final class VerificationViewController: UIViewController {
         return b
     }()
 
+    private var didCompleteVerification = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         setupLayout()
@@ -106,6 +108,8 @@ final class VerificationViewController: UIViewController {
     }
 
     @objc private func refreshUI() {
+        if didCompleteVerification { return }
+
         guard let tx = MatrixService.shared.activeSASTransaction else {
             if let cancelMsg = MatrixService.shared.lastVerificationErrorMessage {
                 statusLabel.text = cancelMsg
@@ -137,12 +141,14 @@ final class VerificationViewController: UIViewController {
             confirmButton.isHidden = true
 
         case MXSASTransactionStateVerified:
+            didCompleteVerification = true
             statusLabel.text = "Perangkat berhasil diverifikasi! Pesan terenkripsi akan segera terbuka."
             emojiLabel.text = "✅"
             confirmButton.isHidden = true
-            MatrixService.shared.activeSASTransaction = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.dismiss(animated: true)
+                self?.dismiss(animated: true) {
+                    MatrixService.shared.activeSASTransaction = nil
+                }
             }
 
         case MXSASTransactionStateCancelled, MXSASTransactionStateCancelledByMe, MXSASTransactionStateError:
@@ -163,7 +169,11 @@ final class VerificationViewController: UIViewController {
     }
 
     @objc private func handleCancel() {
-        MatrixService.shared.cancelActiveVerification()
+        if !didCompleteVerification {
+            MatrixService.shared.cancelActiveVerification()
+        } else {
+            MatrixService.shared.activeSASTransaction = nil
+        }
         dismiss(animated: true)
     }
 }

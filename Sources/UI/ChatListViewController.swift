@@ -354,10 +354,11 @@ final class ChatListViewController: UIViewController {
 
     @objc private func handleVerificationUpdate() {
         updateVerificationBanner()
-        if MatrixService.shared.activeSASTransaction != nil && presentedViewController == nil {
-            let vc = VerificationViewController()
-            present(vc, animated: true)
-        }
+        guard MatrixService.shared.activeSASTransaction != nil else { return }
+        let presenter = navigationController?.topViewController ?? self
+        guard presenter.presentedViewController == nil, !(presenter is VerificationViewController) else { return }
+        let vc = VerificationViewController()
+        presenter.present(vc, animated: true)
     }
 
     private func updateSyncTitle() {
