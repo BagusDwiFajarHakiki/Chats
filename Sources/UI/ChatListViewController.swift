@@ -4,18 +4,22 @@ import MatrixSDK
 final class ChatListViewController: UIViewController {
 
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let searchController = UISearchController(searchResultsController: nil)
+    private let topSearchBar = UISearchBar()
     private let verificationBanner = UIButton(type: .system)
     private let syncTitleLabel = UILabel()
+    private var isSearchActive = false
 
     private var activeRooms: [MXRoom] = []
     private var archivedRooms: [MXRoom] = []
     private var bannerHeightConstraint: NSLayoutConstraint?
+    private var isVisible = false
+    private var needsReloadWhenVisible = false
+    private var lastAppliedThemeDark: Bool?
 
     override func viewDidLoad() {
         super.viewDidLoad()
         setupNavigationBar()
-        setupSearchController()
+        setupSearchBar()
         setupVerificationBanner()
         setupTableView()
         registerNotifications()
@@ -25,9 +29,25 @@ final class ChatListViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        applyTheme()
-        reloadRooms()
-        updateVerificationBanner()
+        isVisible = true
+        if lastAppliedThemeDark != Theme.isDark {
+            applyTheme()
+        }
+        if needsReloadWhenVisible || activeRooms.isEmpty {
+            needsReloadWhenVisible = false
+            reloadRooms()
+        } else {
+            updateSyncTitle()
+            updateVerificationBanner()
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        isVisible = false
+        if isSearchActive {
+            topSearchBar.resignFirstResponder()
+        }
     }
 
     deinit {
@@ -40,21 +60,35 @@ final class ChatListViewController: UIViewController {
     }
 
     @objc private func applyTheme() {
+        lastAppliedThemeDark = Theme.isDark
         view.backgroundColor = Theme.screenBackground
         tableView.backgroundColor = Theme.screenBackground
         tableView.separatorColor = Theme.separatorColor
         verificationBanner.backgroundColor = Theme.warningBackground
         verificationBanner.setTitleColor(Theme.warningText, for: .normal)
-        if let tf = searchController.searchBar.value(forKey: "searchField") as? UITextField {
+        applySearchFieldTheme()
+        tableView.reloadData()
+    }
+
+    private func applySearchFieldTheme() {
+        if let tf = topSearchBar.value(forKey: "searchField") as? UITextField {
             tf.backgroundColor = Theme.inputBackground
             tf.textColor = Theme.primaryText
         }
-        tableView.reloadData()
     }
 
     private func setupNavigationBar() {
         // Hilangkan teks "Chats" di tombol kembali saat masuk ke ruang chat
         navigationItem.backBarButtonItem = UIBarButtonItem(title: "", style: .plain, target: nil, action: nil)
+
+        if isSearchActive {
+            navigationItem.leftBarButtonItem = nil
+            navigationItem.titleView = topSearchBar
+            let cancelBtn = UIBarButtonItem(title: "Batal", style: .plain, target: self, action: #selector(closeSearch))
+            cancelBtn.tintColor = .white
+            navigationItem.rightBarButtonItems = [cancelBtn]
+            return
+        }
 
         // Posisi kiri atas: teks "Chats"
         let brandLabel = UILabel()
@@ -71,27 +105,47 @@ final class ChatListViewController: UIViewController {
         syncTitleLabel.text = ""
         navigationItem.titleView = syncTitleLabel
 
-        // Posisi kanan atas: ikon Settings minimalis (tanpa tombol chat nomor baru)
+        // Posisi kanan atas: ikon Cari di kiri ikon Settings (index 0 paling kanan di UIKit)
         let gearButton = UIBarButtonItem(
             image: IconFactory.gear(size: 22, color: .white),
             style: .plain,
             target: self,
             action: #selector(openSettings)
         )
-        navigationItem.rightBarButtonItem = gearButton
+        let searchButton = UIBarButtonItem(
+            image: IconFactory.search(size: 20, color: .white),
+            style: .plain,
+            target: self,
+            action: #selector(openSearch)
+        )
+        navigationItem.rightBarButtonItems = [gearButton, searchButton]
     }
 
-    private func setupSearchController() {
-        searchController.searchResultsUpdater = self
-        searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = "Cari chat..."
-        searchController.searchBar.tintColor = .white
-        if let tf = searchController.searchBar.value(forKey: "searchField") as? UITextField {
-            tf.backgroundColor = UIColor.white.withAlphaComponent(0.95)
-            tf.textColor = Theme.primaryText
+    private func setupSearchBar() {
+        topSearchBar.delegate = self
+        topSearchBar.placeholder = "Cari chat..."
+        topSearchBar.searchBarStyle = .minimal
+        topSearchBar.tintColor = Theme.waTealGreen
+        topSearchBar.frame = CGRect(x: 0, y: 0, width: max(200, UIScreen.main.bounds.width - 96), height: 36)
+        applySearchFieldTheme()
+    }
+
+    @objc private func openSearch() {
+        isSearchActive = true
+        topSearchBar.frame = CGRect(x: 0, y: 0, width: max(200, UIScreen.main.bounds.width - 96), height: 36)
+        setupNavigationBar()
+        updateSyncTitle()
+        DispatchQueue.main.async { [weak self] in
+            self?.topSearchBar.becomeFirstResponder()
         }
-        navigationItem.searchController = searchController
-        definesPresentationContext = true
+    }
+
+    @objc private func closeSearch() {
+        topSearchBar.resignFirstResponder()
+        topSearchBar.text = ""
+        isSearchActive = false
+        setupNavigationBar()
+        reloadRooms()
     }
 
     private func setupVerificationBanner() {
@@ -155,7 +209,12 @@ final class ChatListViewController: UIViewController {
     }
 
     @objc private func reloadRooms() {
-        let query = searchController.searchBar.text ?? ""
+        if !isVisible && !activeRooms.isEmpty {
+            needsReloadWhenVisible = true
+            return
+        }
+        needsReloadWhenVisible = false
+        let query = topSearchBar.text ?? ""
         activeRooms = MatrixService.shared.activeChatRooms(searchQuery: query)
         archivedRooms = query.isEmpty ? MatrixService.shared.archivedChatRooms() : []
         tableView.reloadData()
@@ -383,9 +442,13 @@ extension ChatListViewController: UITableViewDataSource, UITableViewDelegate {
     }
 }
 
-extension ChatListViewController: UISearchResultsUpdating {
-    func updateSearchResults(for searchController: UISearchController) {
+extension ChatListViewController: UISearchBarDelegate {
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
         reloadRooms()
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.resignFirstResponder()
     }
 }
 
@@ -553,7 +616,7 @@ final class ChatListCell: UITableViewCell {
     private let iconsStack = UIStackView()
     private let pinIconView = UIImageView()
     private let muteIconView = UIImageView()
-    private let badgeLabel = UILabel()
+    private let badgeLabel = UnreadBadgeLabel()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -616,8 +679,8 @@ final class ChatListCell: UITableViewCell {
         badgeLabel.layer.cornerRadius = 10
         badgeLabel.clipsToBounds = true
         badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 20).isActive = true
         badgeLabel.heightAnchor.constraint(equalToConstant: 20).isActive = true
 
         iconsStack.axis = .horizontal
@@ -683,12 +746,16 @@ final class ChatListCell: UITableViewCell {
         currentRoomId = room.roomId
         avatarView.backgroundColor = Theme.avatarColor(for: room.roomId)
         avatarLabel.text = Theme.initials(from: name)
-        avatarImageView.image = nil
 
-        let expectedRoomId = room.roomId
-        MatrixService.shared.loadAvatar(for: room) { [weak self] img in
-            guard let self = self, self.currentRoomId == expectedRoomId else { return }
-            self.avatarImageView.image = img
+        if let cached = MatrixService.shared.cachedAvatar(for: room) {
+            avatarImageView.image = cached
+        } else {
+            avatarImageView.image = nil
+            let expectedRoomId = room.roomId
+            MatrixService.shared.loadAvatar(for: room) { [weak self] img in
+                guard let self = self, self.currentRoomId == expectedRoomId else { return }
+                self.avatarImageView.image = img
+            }
         }
 
         messageLabel.text = MatrixService.shared.lastMessagePreview(for: room)
@@ -704,12 +771,20 @@ final class ChatListCell: UITableViewCell {
         let unread = room.summary?.notificationCount ?? 0
         if unread > 0 {
             badgeLabel.isHidden = false
-            badgeLabel.text = unread > 99 ? " 99+ " : " \(unread) "
+            badgeLabel.text = unread > 99 ? "99+" : "\(unread)"
             badgeLabel.backgroundColor = isMuted ? Theme.secondaryText : Theme.waAccentGreen
             timeLabel.textColor = isMuted ? Theme.secondaryText : Theme.waAccentGreen
         } else {
             badgeLabel.isHidden = true
             timeLabel.textColor = Theme.secondaryText
         }
+    }
+}
+
+private final class UnreadBadgeLabel: UILabel {
+    override var intrinsicContentSize: CGSize {
+        let base = super.intrinsicContentSize
+        let width = max(20, base.width + 10)
+        return CGSize(width: width, height: 20)
     }
 }

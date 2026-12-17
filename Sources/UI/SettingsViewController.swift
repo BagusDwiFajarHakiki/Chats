@@ -98,8 +98,20 @@ final class SettingsViewController: UITableViewController {
                 cell.textLabel?.textColor = Theme.waTealGreen
                 cell.accessoryType = .disclosureIndicator
             } else {
-                cell.textLabel?.text = "Pulihkan Key Backup (Recovery Key)"
-                cell.textLabel?.textColor = Theme.waTealGreen
+                cell.textLabel?.text = "Recovery Key"
+                if let saved = CredentialStore.loadRecoveryKey() {
+                    let preview: String
+                    if saved.count > 10 {
+                        preview = "\(saved.prefix(4))••••\(saved.suffix(4)) ✓"
+                    } else {
+                        preview = "Tersimpan ✓"
+                    }
+                    cell.detailTextLabel?.text = preview
+                    cell.detailTextLabel?.textColor = Theme.waTealGreen
+                } else {
+                    cell.detailTextLabel?.text = "Belum diisi"
+                    cell.detailTextLabel?.textColor = Theme.secondaryText
+                }
                 cell.accessoryType = .disclosureIndicator
             }
 
@@ -158,7 +170,7 @@ final class SettingsViewController: UITableViewController {
             if indexPath.row == 2 {
                 startSelfVerification()
             } else if indexPath.row == 3 {
-                promptRecoveryKey()
+                handleRecoveryKeyTap()
             }
 
         case .chatsBehavior:
@@ -190,6 +202,26 @@ final class SettingsViewController: UITableViewController {
                 self?.showAlert(title: "Verifikasi", message: error.localizedDescription)
             }
         }
+    }
+
+    private func handleRecoveryKeyTap() {
+        if let saved = CredentialStore.loadRecoveryKey() {
+            let alert = UIAlertController(
+                title: "Recovery Key Tersimpan",
+                message: saved,
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "Salin", style: .default) { _ in
+                UIPasteboard.general.string = saved
+            })
+            alert.addAction(UIAlertAction(title: "Ganti / Pulihkan Ulang", style: .default) { [weak self] _ in
+                self?.promptRecoveryKey()
+            })
+            alert.addAction(UIAlertAction(title: "Tutup", style: .cancel))
+            present(alert, animated: true)
+            return
+        }
+        promptRecoveryKey()
     }
 
     private func promptRecoveryKey() {

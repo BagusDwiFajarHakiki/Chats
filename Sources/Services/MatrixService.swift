@@ -22,6 +22,12 @@ final class MatrixService {
     private var observers: [NSObjectProtocol] = []
     private let imageCache = NSCache<NSString, UIImage>()
     private let mediaURLCache = NSCache<NSString, NSURL>()
+    private var resolvedAvatarUrls: [String: String] = [:]
+    private var failedAvatarUsers = Set<String>()
+    private var inFlightAvatarRooms = Set<String>()
+    private var cachedLastPreviews: [String: String] = [:]
+    private var resetSummaryAttempted = Set<String>()
+    private var roomsUpdateWorkItem: DispatchWorkItem?
     private let openedViewOnceKey = "chats.openedViewOnceEventIds"
 
     private(set) var isSyncingInitialData = false
@@ -192,6 +198,7 @@ final class MatrixService {
         switch response {
         case .success:
             lastSyncErrorMessage = nil
+            configureUnverifiedDevicePolicy()
             ChatPreferences.shared.syncFromServerAccountData(session)
             ChatPreferences.shared.syncPushRulesUpdated(session)
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
@@ -238,10 +245,17 @@ final class MatrixService {
         ChatPreferences.shared.clearAll()
         imageCache.removeAllObjects()
         mediaURLCache.removeAllObjects()
+        resolvedAvatarUrls.removeAll()
+        failedAvatarUsers.removeAll()
+        inFlightAvatarRooms.removeAll()
+        cachedLastPreviews.removeAll()
+        resetSummaryAttempted.removeAll()
         NotificationCenter.default.post(name: .matrixDidLogout, object: nil)
     }
 
     private func teardownSessionOnly() {
+        roomsUpdateWorkItem?.cancel()
+        roomsUpdateWorkItem = nil
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -252,6 +266,16 @@ final class MatrixService {
         restClient = nil
     }
 
+    private func scheduleRoomsUpdatedNotification() {
+        roomsUpdateWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.cachedLastPreviews.removeAll()
+            NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+        }
+        roomsUpdateWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
     // MARK: - Observers & Verification
 
     private func registerSDKObservers() {
@@ -259,25 +283,30 @@ final class MatrixService {
 
         let syncObs = nc.addObserver(forName: NSNotification.Name.mxSessionDidSync, object: nil, queue: .main) { [weak self] _ in
             ChatPreferences.shared.syncFromServerAccountData(self?.session)
-            nc.post(name: .matrixRoomsUpdated, object: nil)
+            self?.scheduleRoomsUpdatedNotification()
         }
 
-        let summaryObs = nc.addObserver(forName: NSNotification.Name.mxRoomSummaryDidChange, object: nil, queue: .main) { _ in
-            nc.post(name: .matrixRoomsUpdated, object: nil)
+        let summaryObs = nc.addObserver(forName: NSNotification.Name.mxRoomSummaryDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleRoomsUpdatedNotification()
         }
 
-        let stateObs = nc.addObserver(forName: NSNotification.Name.mxSessionStateDidChange, object: nil, queue: .main) { _ in
+        let decryptObs = nc.addObserver(forName: NSNotification.Name.mxEventDidDecrypt, object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleRoomsUpdatedNotification()
+        }
+
+        let stateObs = nc.addObserver(forName: NSNotification.Name.mxSessionStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.configureUnverifiedDevicePolicy()
             nc.post(name: .matrixSessionStateChanged, object: nil)
         }
 
         let accountDataObs = nc.addObserver(forName: NSNotification.Name.mxSessionAccountDataDidChange, object: nil, queue: .main) { [weak self] _ in
             ChatPreferences.shared.syncFromServerAccountData(self?.session)
-            nc.post(name: .matrixRoomsUpdated, object: nil)
+            self?.scheduleRoomsUpdatedNotification()
         }
 
         let pushRulesObs = nc.addObserver(forName: Notification.Name(kMXNotificationCenterDidUpdateRules), object: nil, queue: .main) { [weak self] _ in
             ChatPreferences.shared.syncPushRulesUpdated(self?.session)
-            nc.post(name: .matrixRoomsUpdated, object: nil)
+            self?.scheduleRoomsUpdatedNotification()
         }
 
         let newReqObs = nc.addObserver(forName: NSNotification.Name.MXKeyVerificationManagerNewRequest, object: nil, queue: .main) { [weak self] note in
@@ -299,7 +328,7 @@ final class MatrixService {
             self?.handleSASTransaction(tx)
         }
 
-        observers = [syncObs, summaryObs, stateObs, accountDataObs, pushRulesObs, newReqObs, newTxObs, txChangedObs]
+        observers = [syncObs, summaryObs, decryptObs, stateObs, accountDataObs, pushRulesObs, newReqObs, newTxObs, txChangedObs]
     }
 
     private func handleIncomingVerificationRequest(_ request: MXKeyVerificationRequest) {
@@ -326,6 +355,19 @@ final class MatrixService {
             incoming.accept()
         }
         activeSASTransaction = tx
+    }
+
+    func configureUnverifiedDevicePolicy(for room: MXRoom? = nil) {
+        guard let crypto = session?.crypto else { return }
+        if crypto.warnOnUnknowDevices {
+            crypto.warnOnUnknowDevices = false
+        }
+        if crypto.globalBlacklistUnverifiedDevices {
+            crypto.globalBlacklistUnverifiedDevices = false
+        }
+        if let roomId = room?.roomId, crypto.isBlacklistUnverifiedDevices(inRoom: roomId) {
+            crypto.setBlacklistUnverifiedDevicesInRoom(roomId, blacklist: false)
+        }
     }
 
     func requestSelfVerification(completion: @escaping (Result<Void, Error>) -> Void) {
@@ -373,10 +415,14 @@ final class MatrixService {
                     withPrivateKey: privateKey,
                     recoverServices: true,
                     success: { _ in
+                        CredentialStore.saveRecoveryKey(trimmedSecret)
                         _ = crypto.backup?.forceRefresh(nil, failure: nil)
                         DispatchQueue.main.async {
+                            self?.cachedLastPreviews.removeAll()
+                            self?.resetSummaryAttempted.removeAll()
                             NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
                             NotificationCenter.default.post(name: .matrixVerificationUpdated, object: nil)
+                            NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                             completion(.success("Kunci keamanan & cadangan pesan Beeper berhasil dipulihkan!"))
                         }
                         self?.restoreLatestKeyBackupDirectly(crypto: crypto, secret: trimmedSecret, isRecoveryKey: isRecoveryKey)
@@ -456,10 +502,14 @@ final class MatrixService {
                 return
             }
 
-            let onSuccess: (UInt, UInt) -> Void = { total, imported in
+            let onSuccess: (UInt, UInt) -> Void = { [weak self] total, imported in
+                CredentialStore.saveRecoveryKey(secret)
                 _ = backup.forceRefresh(nil, failure: nil)
                 DispatchQueue.main.async {
+                    self?.cachedLastPreviews.removeAll()
+                    self?.resetSummaryAttempted.removeAll()
                     NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                    NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                     completion(.success("Berhasil memulihkan \(imported) dari \(total) kunci pesan."))
                 }
             }
@@ -556,16 +606,52 @@ final class MatrixService {
             if let text = last.text, !text.isEmpty {
                 return text
             }
-            if last.isEncrypted {
-                return "Pesan terenkripsi"
+            if let attr = last.attributedText?.string, !attr.isEmpty {
+                return attr
             }
         }
+        if let cached = cachedLastPreviews[room.roomId] {
+            return cached
+        }
+        // Cari pesan terbaru yang sudah tersimpan & terdekripsi di store lokal
+        if let enumerator = room.enumeratorForStoredMessages {
+            var checked = 0
+            while checked < 15, let event = enumerator.nextEvent {
+                checked += 1
+                if event.eventType == .roomMessage && !event.isRedactedEvent() && !event.isEdit() {
+                    let preview = formatEventPreview(event)
+                    cachedLastPreviews[room.roomId] = preview
+                    return preview
+                }
+            }
+        }
+        if let last = summary.lastMessage, last.isEncrypted {
+            if !resetSummaryAttempted.contains(room.roomId) {
+                resetSummaryAttempted.insert(room.roomId)
+                _ = summary.resetLastMessage({}, failure: { _ in }, commit: true)
+            }
+            return "Pesan terenkripsi"
+        }
         return "Belum ada pesan"
+    }
+
+    private func formatEventPreview(_ event: MXEvent) -> String {
+        let content = event.content ?? [:]
+        let msgType = content["msgtype"] as? String
+        let body = (content["body"] as? String) ?? ""
+        switch msgType {
+        case "m.image": return "📷 Foto"
+        case "m.audio": return "🎤 Pesan suara"
+        case "m.video": return "🎬 Video"
+        case "m.file": return "📎 \(body.isEmpty ? "Berkas" : body)"
+        default: return body.isEmpty ? "Pesan" : body
+        }
     }
 
     // MARK: - Forward Message
 
     func forward(event: MXEvent, to targetRoom: MXRoom, completion: @escaping (Result<Void, Error>) -> Void) {
+        configureUnverifiedDevicePolicy(for: targetRoom)
         let content = event.content ?? [:]
         let msgType = content["msgtype"] as? String
         let body = (content["body"] as? String) ?? ""
@@ -646,22 +732,54 @@ final class MatrixService {
 
     // MARK: - Media Download (Avatar, Gambar, Video, Voice Note — Plain & Encrypted)
 
+    func cachedAvatar(for room: MXRoom) -> UIImage? {
+        if let mxcUrl = room.summary?.avatar, !mxcUrl.isEmpty,
+           let img = imageCache.object(forKey: ("avatar_" + mxcUrl) as NSString) {
+            return img
+        }
+        if let resolved = resolvedAvatarUrls[room.roomId],
+           let img = imageCache.object(forKey: ("avatar_" + resolved) as NSString) {
+            return img
+        }
+        return nil
+    }
+
     func loadAvatar(for room: MXRoom, completion: @escaping (UIImage?) -> Void) {
+        if let cached = cachedAvatar(for: room) {
+            completion(cached)
+            return
+        }
+
         if let mxcUrl = room.summary?.avatar, !mxcUrl.isEmpty {
-            downloadAvatar(from: mxcUrl, completion: completion)
+            resolvedAvatarUrls[room.roomId] = mxcUrl
+            downloadAvatar(from: mxcUrl, roomId: room.roomId, completion: completion)
+            return
+        }
+
+        if let resolved = resolvedAvatarUrls[room.roomId], !resolved.isEmpty {
+            downloadAvatar(from: resolved, roomId: room.roomId, completion: completion)
             return
         }
 
         if let directUserId = room.summary?.directUserId {
             if let userAvatar = session?.user(withUserId: directUserId)?.avatarUrl, !userAvatar.isEmpty {
-                downloadAvatar(from: userAvatar, completion: completion)
+                resolvedAvatarUrls[room.roomId] = userAvatar
+                downloadAvatar(from: userAvatar, roomId: room.roomId, completion: completion)
+                return
+            }
+            if failedAvatarUsers.contains(directUserId) || inFlightAvatarRooms.contains(room.roomId) {
+                completion(nil)
                 return
             }
             if let restClient = restClient {
+                inFlightAvatarRooms.insert(room.roomId)
                 restClient.avatarUrl(forUser: directUserId) { [weak self] (response: MXResponse<URL>) in
+                    self?.inFlightAvatarRooms.remove(room.roomId)
                     if let urlStr = response.value?.absoluteString, !urlStr.isEmpty {
-                        self?.downloadAvatar(from: urlStr, completion: completion)
+                        self?.resolvedAvatarUrls[room.roomId] = urlStr
+                        self?.downloadAvatar(from: urlStr, roomId: room.roomId, completion: completion)
                     } else {
+                        self?.failedAvatarUsers.insert(directUserId)
                         DispatchQueue.main.async { completion(nil) }
                     }
                 }
@@ -672,7 +790,7 @@ final class MatrixService {
         completion(nil)
     }
 
-    private func downloadAvatar(from mxcUrl: String, completion: @escaping (UIImage?) -> Void) {
+    private func downloadAvatar(from mxcUrl: String, roomId: String, completion: @escaping (UIImage?) -> Void) {
         let cacheKey = ("avatar_" + mxcUrl) as NSString
         if let cached = imageCache.object(forKey: cacheKey) {
             completion(cached)
@@ -687,12 +805,19 @@ final class MatrixService {
             withType: "image/jpeg",
             inFolder: "ChatsAvatars",
             success: { [weak self] path in
-                guard let path = path, let image = UIImage(contentsOfFile: path) else {
+                guard let path = path else {
                     DispatchQueue.main.async { completion(nil) }
                     return
                 }
-                self?.imageCache.setObject(image, forKey: cacheKey)
-                DispatchQueue.main.async { completion(image) }
+                DispatchQueue.global(qos: .utility).async {
+                    let image = UIImage(contentsOfFile: path)
+                    DispatchQueue.main.async {
+                        if let image = image {
+                            self?.imageCache.setObject(image, forKey: cacheKey)
+                        }
+                        completion(image)
+                    }
+                }
             },
             failure: { _ in
                 DispatchQueue.main.async { completion(nil) }

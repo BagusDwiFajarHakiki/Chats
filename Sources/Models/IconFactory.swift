@@ -6,36 +6,45 @@ enum IconFactory {
     static func gear(size: CGFloat = 22, color: UIColor = .white) -> UIImage {
         return render(size: size, color: color) { ctx, rect in
             let center = CGPoint(x: rect.midX, y: rect.midY)
-            let outerR = rect.width * 0.38
-            let innerR = rect.width * 0.16
-            let toothLen = rect.width * 0.10
+            let outerR = rect.width * 0.43
+            let baseR = rect.width * 0.32
+            let innerR = rect.width * 0.145
+            let teeth = 6
+
+            let path = UIBezierPath()
+            let step = (CGFloat.pi * 2) / CGFloat(teeth)
+            let toothHalf = step * 0.16
+            let valleyHalf = step * 0.24
+
+            for i in 0..<teeth {
+                let mid = CGFloat(i) * step - (.pi / 2)
+                let a1 = mid - valleyHalf
+                let a2 = mid - toothHalf
+                let a3 = mid + toothHalf
+                let a4 = mid + valleyHalf
+
+                let p1 = CGPoint(x: center.x + cos(a1) * baseR, y: center.y + sin(a1) * baseR)
+                let p2 = CGPoint(x: center.x + cos(a2) * outerR, y: center.y + sin(a2) * outerR)
+                let p3 = CGPoint(x: center.x + cos(a3) * outerR, y: center.y + sin(a3) * outerR)
+                let p4 = CGPoint(x: center.x + cos(a4) * baseR, y: center.y + sin(a4) * baseR)
+
+                if i == 0 {
+                    path.move(to: p1)
+                } else {
+                    path.addLine(to: p1)
+                }
+                path.addLine(to: p2)
+                path.addLine(to: p3)
+                path.addLine(to: p4)
+            }
+            path.close()
 
             ctx.setStrokeColor(color.cgColor)
-            ctx.setLineWidth(rect.width * 0.085)
+            ctx.setLineWidth(rect.width * 0.08)
+            ctx.setLineJoin(.round)
             ctx.setLineCap(.round)
-
-            for i in 0..<8 {
-                let angle = CGFloat(i) * (.pi / 4.0)
-                let p1 = CGPoint(
-                    x: center.x + cos(angle) * (outerR - toothLen * 0.4),
-                    y: center.y + sin(angle) * (outerR - toothLen * 0.4)
-                )
-                let p2 = CGPoint(
-                    x: center.x + cos(angle) * (outerR + toothLen),
-                    y: center.y + sin(angle) * (outerR + toothLen)
-                )
-                ctx.move(to: p1)
-                ctx.addLine(to: p2)
-            }
+            ctx.addPath(path.cgPath)
             ctx.strokePath()
-
-            let ringRect = CGRect(
-                x: center.x - outerR * 0.72,
-                y: center.y - outerR * 0.72,
-                width: outerR * 1.44,
-                height: outerR * 1.44
-            )
-            ctx.strokeEllipse(in: ringRect)
 
             let holeRect = CGRect(
                 x: center.x - innerR,
@@ -45,6 +54,103 @@ enum IconFactory {
             )
             ctx.strokeEllipse(in: holeRect)
         }
+    }
+
+    static func plus(size: CGFloat = 20, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.105)
+            ctx.setLineCap(.round)
+
+            ctx.move(to: CGPoint(x: w * 0.50, y: h * 0.18))
+            ctx.addLine(to: CGPoint(x: w * 0.50, y: h * 0.82))
+            ctx.move(to: CGPoint(x: w * 0.18, y: h * 0.50))
+            ctx.addLine(to: CGPoint(x: w * 0.82, y: h * 0.50))
+            ctx.strokePath()
+        }
+    }
+
+    static func search(size: CGFloat = 20, color: UIColor = .white) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.105)
+            ctx.setLineCap(.round)
+
+            let circleRect = CGRect(x: w * 0.14, y: h * 0.14, width: w * 0.50, height: h * 0.50)
+            ctx.strokeEllipse(in: circleRect)
+
+            ctx.move(to: CGPoint(x: w * 0.58, y: h * 0.58))
+            ctx.addLine(to: CGPoint(x: w * 0.86, y: h * 0.86))
+            ctx.strokePath()
+        }
+    }
+
+    static func arrowDown(size: CGFloat = 18, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.115)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.22, y: h * 0.36))
+            path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.66))
+            path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.36))
+            ctx.addPath(path.cgPath)
+            ctx.strokePath()
+        }
+    }
+
+    static func singleCheck(size: CGFloat = 14, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.115)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.18, y: h * 0.54))
+            path.addLine(to: CGPoint(x: w * 0.40, y: h * 0.76))
+            path.addLine(to: CGPoint(x: w * 0.84, y: h * 0.26))
+            ctx.addPath(path.cgPath)
+            ctx.strokePath()
+        }
+    }
+
+    static func doubleCheck(width: CGFloat = 18, height: CGFloat = 13, color: UIColor = Theme.secondaryText) -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height))
+        let img = renderer.image { context in
+            let ctx = context.cgContext
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(1.55)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            // Centang kiri (pertama)
+            let p1 = UIBezierPath()
+            p1.move(to: CGPoint(x: width * 0.08, y: height * 0.55))
+            p1.addLine(to: CGPoint(x: width * 0.28, y: height * 0.78))
+            p1.addLine(to: CGPoint(x: width * 0.62, y: height * 0.22))
+            ctx.addPath(p1.cgPath)
+
+            // Centang kanan (kedua, bergeser sejajar rapi seperti WhatsApp)
+            let p2 = UIBezierPath()
+            p2.move(to: CGPoint(x: width * 0.43, y: height * 0.65))
+            p2.addLine(to: CGPoint(x: width * 0.56, y: height * 0.78))
+            p2.addLine(to: CGPoint(x: width * 0.92, y: height * 0.22))
+            ctx.addPath(p2.cgPath)
+
+            ctx.strokePath()
+        }
+        return img.withRenderingMode(.alwaysTemplate)
     }
 
     static func paperclip(size: CGFloat = 20, color: UIColor = Theme.secondaryText) -> UIImage {

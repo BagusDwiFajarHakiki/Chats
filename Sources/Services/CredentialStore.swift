@@ -13,6 +13,7 @@ struct SavedCredentials: Codable {
 enum CredentialStore {
     private static let service = "com.chats.app.credentials"
     private static let account = "primaryMatrixAccount"
+    private static let recoveryAccount = "primaryRecoveryKey"
 
     static func save(credentials: MXCredentials) {
         guard let homeServer = credentials.homeServer,
@@ -73,6 +74,46 @@ enum CredentialStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+        deleteRecoveryKey()
+    }
+
+    // MARK: - Recovery Key Storage (Keychain)
+
+    static func saveRecoveryKey(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return }
+        deleteRecoveryKey()
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: recoveryAccount,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func loadRecoveryKey() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: recoveryAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func deleteRecoveryKey() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: recoveryAccount
         ]
         SecItemDelete(query as CFDictionary)
     }
