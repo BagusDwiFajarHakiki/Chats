@@ -3030,7 +3030,8 @@ private final class MessageBubbleCell: UITableViewCell {
                 bubbleView: bubbleView,
                 textRowStack: textRowStack,
                 messageLabel: messageLabel,
-                noticeIconView: noticeIconView
+                noticeIconView: noticeIconView,
+                viewController: self
             )
             return
         }

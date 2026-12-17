@@ -14,7 +14,8 @@ class FileMessageUIHandler {
         bubbleView: UIView,
         textRowStack: UIStackView,
         messageLabel: UILabel,
-        noticeIconView: UIImageView
+        noticeIconView: UIImageView,
+        viewController: UIViewController
     ) {
         // Parse file info dari body atau event content
         guard let fileInfo = extractFileInfo(from: event, body: body) else {
@@ -115,7 +116,7 @@ class FileMessageUIHandler {
         let openTag = Int(event.eventId.hashValue) + 1
         openBtn.tag = openTag
         eventStorage[openTag] = event
-        viewControllerStorage[openTag] = cell.getViewController()
+        viewControllerStorage[openTag] = viewController
         openBtn.addTarget(self, action: #selector(handleOpenFile(_:)), for: .touchUpInside)
         
         buttonStack.addArrangedSubview(downloadBtn)
