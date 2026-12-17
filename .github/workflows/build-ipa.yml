@@ -51,6 +51,8 @@ jobs:
 
       - name: Package Unsigned IPA
         run: |
+          ls -la build/Chats.xcarchive/Products/Applications/Chats.app
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" build/Chats.xcarchive/Products/Applications/Chats.app/Info.plist || true
           mkdir -p build/Payload
           cp -R build/Chats.xcarchive/Products/Applications/Chats.app build/Payload/
           cd build

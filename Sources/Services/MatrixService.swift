@@ -16,6 +16,7 @@ final class MatrixService {
     private(set) var restClient: MXRestClient?
     private(set) var session: MXSession?
     private var fileStore: MXFileStore?
+    private var pendingLoginClient: MXRestClient?
 
     private var observers: [NSObjectProtocol] = []
     private let imageCache = NSCache<NSString, UIImage>()
@@ -64,13 +65,56 @@ final class MatrixService {
             return
         }
 
+        let trimmedInput = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let client = MXRestClient(homeServer: url, unrecognizedCertificateHandler: nil)
-        client.login(type: .password, username: username, password: password) { [weak self] response in
+        // Simpan referensi kuat selama login berlangsung agar tidak terdealokasi oleh ARC
+        self.pendingLoginClient = client
+
+        let isEmailLogin = trimmedInput.contains("@") && !trimmedInput.hasPrefix("@")
+        if isEmailLogin {
+            let parameters: [String: Any] = [
+                "type": "m.login.password",
+                "identifier": [
+                    "type": "m.id.thirdparty",
+                    "medium": "email",
+                    "address": trimmedInput
+                ],
+                "password": password,
+                "initial_device_display_name": "Chats iOS"
+            ]
+            client.login(parameters: parameters) { [weak self] (response: MXResponse<[String: Any]>) in
+                DispatchQueue.main.async {
+                    self?.pendingLoginClient = nil
+                    switch response {
+                    case .success(let json):
+                        guard let accessToken = json["access_token"] as? String,
+                              let userId = json["user_id"] as? String else {
+                            let err = NSError(domain: "Chats", code: -7, userInfo: [NSLocalizedDescriptionKey: "Respon login email tidak lengkap dari server."])
+                            completion(.failure(err))
+                            return
+                        }
+                        let creds = MXCredentials(homeServer: normalizedURL, userId: userId, accessToken: accessToken)
+                        creds.deviceId = json["device_id"] as? String
+                        CredentialStore.save(credentials: creds)
+                        self?.startSession(with: creds)
+                        completion(.success(()))
+                    case .failure(let error):
+                        completion(.failure(error))
+                    }
+                }
+            }
+            return
+        }
+
+        client.login(type: .password, username: trimmedInput, password: password) { [weak self] (response: MXResponse<MXCredentials>) in
             DispatchQueue.main.async {
+                self?.pendingLoginClient = nil
                 switch response {
                 case .success(let credentials):
                     CredentialStore.save(credentials: credentials)
-                    self?.startSession(with: credentials, completion: completion)
+                    // Mulai sinkronisasi di latar belakang dan langsung masuk ke daftar chat
+                    self?.startSession(with: credentials)
+                    completion(.success(()))
                 case .failure(let error):
                     completion(.failure(error))
                 }

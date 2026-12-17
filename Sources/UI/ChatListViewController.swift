@@ -137,14 +137,19 @@ final class ChatListViewController: UIViewController {
     }
 
     private func updateStatusLabel() {
+        if MatrixService.shared.isSyncingInitialData {
+            statusLabel.text = "Menyinkronkan..."
+            statusLabel.sizeToFit()
+            return
+        }
         guard let session = MatrixService.shared.session else {
             statusLabel.text = ""
             return
         }
         switch session.state {
-        case .syncInProgress, .backgroundSyncInProgress:
+        case .syncInProgress, .backgroundSyncInProgress, .initialised, .storeDataReady:
             statusLabel.text = "Menyinkronkan..."
-        case .homeserverNotReachable, .syncError:
+        case .homeserverNotReachable, .syncError, .initialSyncFailed:
             statusLabel.text = "Offline"
         case .running:
             statusLabel.text = "Terhubung"
