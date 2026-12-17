@@ -9,14 +9,12 @@ class FileMessageUIHandler {
     private static var viewControllerStorage: [Int: UIViewController] = [:]
     
     static func setupFileUI(
-        in cell: MessageBubbleCell,
         for event: MXEvent,
         body: String,
         bubbleView: UIView,
         textRowStack: UIStackView,
         messageLabel: UILabel,
-        noticeIconView: UIImageView,
-        callbacks: MessageBubbleCellCallbacks?
+        noticeIconView: UIImageView
     ) {
         // Parse file info dari body atau event content
         guard let fileInfo = extractFileInfo(from: event, body: body) else {
@@ -135,7 +133,7 @@ class FileMessageUIHandler {
         guard let event = eventStorage[sender.tag] else { return }
         
         MatrixService.shared.downloadFileForSharing(for: event) { url in
-            guard let url = url else {
+            guard url != nil else {
                 print("File download failed")
                 return
             }
@@ -204,17 +202,17 @@ class FileMessageUIHandler {
         switch mimeType {
         case _ where mimeType.contains("pdf"):
             return createFileIcon(text: "PDF", color: UIColor(red: 220/255, green: 20/255, blue: 60/255, alpha: 1))
-        case _ where mimeType.contains("word"), mimeType.contains("document"):
+        case _ where mimeType.contains("word") || mimeType.contains("document"):
             return createFileIcon(text: "DOC", color: UIColor(red: 0/255, green: 102/255, blue: 204/255, alpha: 1))
-        case _ where mimeType.contains("excel"), mimeType.contains("spreadsheet"):
+        case _ where mimeType.contains("excel") || mimeType.contains("spreadsheet"):
             return createFileIcon(text: "XLS", color: UIColor(red: 0/255, green: 176/255, blue: 80/255, alpha: 1))
-        case _ where mimeType.contains("powerpoint"), mimeType.contains("presentation"):
+        case _ where mimeType.contains("powerpoint") || mimeType.contains("presentation"):
             return createFileIcon(text: "PPT", color: UIColor(red: 255/255, green: 102/255, blue: 0/255, alpha: 1))
         case _ where mimeType.contains("audio"):
             return createFileIcon(text: "MP3", color: Theme.waAccentGreen)
         case _ where mimeType.contains("video"):
             return createFileIcon(text: "MP4", color: Theme.waReadBlue)
-        case _ where mimeType.contains("zip"), mimeType.contains("compressed"):
+        case _ where mimeType.contains("zip") || mimeType.contains("compressed"):
             return createFileIcon(text: "ZIP", color: UIColor(red: 255/255, green: 165/255, blue: 0/255, alpha: 1))
         default:
             return createFileIcon(text: "FILE", color: Theme.secondaryText)

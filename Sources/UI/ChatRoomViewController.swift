@@ -3025,14 +3025,12 @@ private final class MessageBubbleCell: UITableViewCell {
 
         if msgType == "m.file" {
             FileMessageUIHandler.setupFileUI(
-                in: self,
                 for: event,
                 body: body,
                 bubbleView: bubbleView,
                 textRowStack: textRowStack,
                 messageLabel: messageLabel,
-                noticeIconView: noticeIconView,
-                callbacks: callbacks
+                noticeIconView: noticeIconView
             )
             return
         }
