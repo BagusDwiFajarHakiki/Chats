@@ -62,7 +62,7 @@ final class ChatRoomViewController: UIViewController {
 
     deinit {
         if let listener = timelineListener as? MXEventListener {
-            liveTimeline?.removeListener(listener)
+            liveTimeline?.remove(listener)
         }
         if let rListener = reactionListener {
             MatrixService.shared.session?.aggregations?.removeListener(rListener)
@@ -320,7 +320,7 @@ final class ChatRoomViewController: UIViewController {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleKeyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
-        nc.addObserver(self, selector: #selector(handleSentStateChange), name: Notification.Name(kMXEventDidChangeSentStateNotification), object: nil)
+        nc.addObserver(self, selector: #selector(handleSentStateChange), name: kMXEventDidChangeSentStateNotification, object: nil)
     }
 
     @objc private func handleKeyboard(_ note: Notification) {
@@ -386,8 +386,9 @@ final class ChatRoomViewController: UIViewController {
     private func applyEditReplacement(_ replaceEvent: MXEvent) {
         if let targetId = replaceEvent.relatesTo?.eventId,
            let idx = events.firstIndex(where: { $0.eventId == targetId }) {
-            let edited = events[idx].editedEvent(fromReplacementEvent: replaceEvent)
-            events[idx] = edited
+            if let edited = events[idx].editedEvent(fromReplacementEvent: replaceEvent) {
+                events[idx] = edited
+            }
             tableView.reloadData()
         } else {
             tableView.reloadData()
@@ -408,7 +409,7 @@ final class ChatRoomViewController: UIViewController {
         }
 
         // Jangan tampilkan event m.replace mentah sebagai bubble baru
-        if event.isEditEvent() {
+        if event.isEdit() {
             applyEditReplacement(event)
             return
         }
@@ -510,11 +511,11 @@ final class ChatRoomViewController: UIViewController {
 
         if let editTarget = editTargetEvent {
             clearContextTarget()
-            MatrixService.shared.session?.aggregations?.replaceTextMessageEvent(
+            _ = MatrixService.shared.session?.aggregations?.replaceTextMessageEvent(
                 editTarget,
                 withTextMessage: trimmed,
                 formattedText: nil,
-                localEchoBlock: nil,
+                localEcho: nil,
                 success: { [weak self] _ in
                     DispatchQueue.main.async {
                         self?.tableView.reloadData()
@@ -916,7 +917,7 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
 
         let reactions: [MXReactionCount]
         if let eventId = event.eventId,
-           let agg = MatrixService.shared.session?.aggregations?.aggregatedReactions(onEvent: eventId, inRoom: room.roomId)?.aggregatedReactionsWithNonZeroCount() {
+           let agg = MatrixService.shared.session?.aggregations?.aggregatedReactions(onEvent: eventId, inRoom: room.roomId)?.withNonZeroCount() {
             reactions = agg.reactions
         } else {
             reactions = []

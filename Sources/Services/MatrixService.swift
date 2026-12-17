@@ -90,11 +90,19 @@ final class MatrixService {
     private func startSession(with credentials: MXCredentials, completion: ((Result<Void, Error>) -> Void)? = nil) {
         teardownSessionOnly()
 
-        let client = MXRestClient(credentials: credentials, unrecognizedCertificateHandler: nil) { [weak self] in
-            DispatchQueue.main.async {
-                self?.forceLocalLogout()
+        let client = MXRestClient(
+            credentials: credentials,
+            unrecognizedCertificateHandler: nil,
+            persistentTokenDataHandler: nil,
+            unauthenticatedHandler: { [weak self] _, isSoftLogout, _, completion in
+                DispatchQueue.main.async {
+                    if !isSoftLogout {
+                        self?.forceLocalLogout()
+                    }
+                    completion()
+                }
             }
-        }
+        )
 
         let mxSession = MXSession(matrixRestClient: client)
         let store = MXFileStore()
@@ -109,18 +117,18 @@ final class MatrixService {
 
         guard let mxSession = mxSession else { return }
 
-        mxSession.setStore(store) { [weak self] storeResponse in
+        mxSession.setStore(store) { [weak self] (storeResponse: MXResponse<Void>) in
             switch storeResponse {
             case .success:
                 let filter = MXFilterJSONModel.syncFilterForLazyLoading(withMessageLimit: 15)
                 if let filter = filter {
-                    mxSession.start(withSyncFilter: filter) { syncResponse in
+                    mxSession.start(withSyncFilter: filter) { (syncResponse: MXResponse<Void>) in
                         DispatchQueue.main.async {
                             self?.handleSessionStartResult(syncResponse, completion: completion)
                         }
                     }
                 } else {
-                    mxSession.start { syncResponse in
+                    mxSession.start { (syncResponse: MXResponse<Void>) in
                         DispatchQueue.main.async {
                             self?.handleSessionStartResult(syncResponse, completion: completion)
                         }
@@ -203,33 +211,33 @@ final class MatrixService {
     private func registerSDKObservers() {
         let nc = NotificationCenter.default
 
-        let syncObs = nc.addObserver(forName: Notification.Name(kMXSessionDidSyncNotification), object: nil, queue: .main) { _ in
+        let syncObs = nc.addObserver(forName: kMXSessionDidSyncNotification, object: nil, queue: .main) { _ in
             nc.post(name: .matrixRoomsUpdated, object: nil)
         }
 
-        let summaryObs = nc.addObserver(forName: Notification.Name(kMXRoomSummaryDidChangeNotification), object: nil, queue: .main) { _ in
+        let summaryObs = nc.addObserver(forName: kMXRoomSummaryDidChangeNotification, object: nil, queue: .main) { _ in
             nc.post(name: .matrixRoomsUpdated, object: nil)
         }
 
-        let stateObs = nc.addObserver(forName: Notification.Name(kMXSessionStateDidChangeNotification), object: nil, queue: .main) { _ in
+        let stateObs = nc.addObserver(forName: kMXSessionStateDidChangeNotification, object: nil, queue: .main) { _ in
             nc.post(name: .matrixSessionStateChanged, object: nil)
         }
 
-        let newReqObs = nc.addObserver(forName: Notification.Name(MXKeyVerificationManagerNewRequestNotification), object: nil, queue: .main) { [weak self] note in
+        let newReqObs = nc.addObserver(forName: MXKeyVerificationManagerNewRequestNotification, object: nil, queue: .main) { [weak self] note in
             guard let req = note.userInfo?[MXKeyVerificationManagerNotificationRequestKey] as? MXKeyVerificationRequest else {
                 return
             }
             self?.handleIncomingVerificationRequest(req)
         }
 
-        let newTxObs = nc.addObserver(forName: Notification.Name(MXKeyVerificationManagerNewTransactionNotification), object: nil, queue: .main) { [weak self] note in
+        let newTxObs = nc.addObserver(forName: MXKeyVerificationManagerNewTransactionNotification, object: nil, queue: .main) { [weak self] note in
             guard let tx = note.userInfo?[MXKeyVerificationManagerNotificationTransactionKey] as? MXSASTransaction else {
                 return
             }
             self?.handleSASTransaction(tx)
         }
 
-        let txChangedObs = nc.addObserver(forName: Notification.Name(MXKeyVerificationTransactionDidChangeNotification), object: nil, queue: .main) { [weak self] note in
+        let txChangedObs = nc.addObserver(forName: MXKeyVerificationTransactionDidChangeNotification, object: nil, queue: .main) { [weak self] note in
             guard let tx = note.object as? MXSASTransaction else { return }
             self?.handleSASTransaction(tx)
         }
@@ -309,9 +317,9 @@ final class MatrixService {
         }
 
         if isRecoveryKey {
-            backup.restoreKeyBackup(version, withRecoveryKey: recoveryKeyOrPassphrase, room: nil, session: nil, success: successBlock, failure: failureBlock)
+            _ = backup.restore(version, withRecoveryKey: recoveryKeyOrPassphrase, room: nil, session: nil, success: successBlock, failure: failureBlock)
         } else {
-            backup.restoreKeyBackup(version, withPassword: recoveryKeyOrPassphrase, room: nil, session: nil, success: successBlock, failure: failureBlock)
+            _ = backup.restore(version, withPassword: recoveryKeyOrPassphrase, room: nil, session: nil, success: successBlock, failure: failureBlock)
         }
     }
 
@@ -403,28 +411,35 @@ final class MatrixService {
         }
 
         observer = NotificationCenter.default.addObserver(
-            forName: Notification.Name(kMXSessionDidSyncNotification),
+            forName: kMXSessionDidSyncNotification,
             object: nil,
             queue: .main
         ) { _ in
-            if let newRoom = session.rooms.first(where: {
-                !existingIds.contains($0.roomId) &&
-                $0.roomId != botRoom.roomId &&
-                ($0.summary?.membership == .join || $0.summary?.membership == .invite)
-            }) {
-                if newRoom.summary?.membership == .invite {
-                    session.joinRoom(newRoom.roomId) { joinResp in
-                        DispatchQueue.main.async {
-                            if case .success(let joined) = joinResp {
-                                finishWithRoom(joined)
-                            } else {
-                                finishWithRoom(botRoom)
-                            }
+            var matchedRoom: MXRoom?
+            for room in session.rooms {
+                if existingIds.contains(room.roomId) || room.roomId == botRoom.roomId {
+                    continue
+                }
+                let membership = room.summary?.membership
+                if membership == .join || membership == .invite {
+                    matchedRoom = room
+                    break
+                }
+            }
+            guard let newRoom = matchedRoom else { return }
+
+            if newRoom.summary?.membership == .invite {
+                session.joinRoom(newRoom.roomId) { (joinResp: MXResponse<MXRoom>) in
+                    DispatchQueue.main.async {
+                        if case .success(let joined) = joinResp {
+                            finishWithRoom(joined)
+                        } else {
+                            finishWithRoom(botRoom)
                         }
                     }
-                } else {
-                    finishWithRoom(newRoom)
                 }
+            } else {
+                finishWithRoom(newRoom)
             }
         }
 
@@ -569,7 +584,13 @@ final class MatrixService {
                 fromMatrixContentFile: encryptedFile,
                 mimeType: mimeType,
                 inFolder: folder,
-                success: { path in finishWithPath(path) },
+                success: { path in
+                    if let path = path {
+                        finishWithPath(path)
+                    } else {
+                        DispatchQueue.main.async { completion(nil) }
+                    }
+                },
                 failure: { _ in
                     DispatchQueue.main.async { completion(nil) }
                 }
@@ -582,7 +603,13 @@ final class MatrixService {
                 fromMatrixContentURI: mxcUrl,
                 withType: mimeType,
                 inFolder: folder,
-                success: { path in finishWithPath(path) },
+                success: { path in
+                    if let path = path {
+                        finishWithPath(path)
+                    } else {
+                        DispatchQueue.main.async { completion(nil) }
+                    }
+                },
                 failure: { _ in
                     DispatchQueue.main.async { completion(nil) }
                 }
