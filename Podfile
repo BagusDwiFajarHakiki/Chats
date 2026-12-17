@@ -36,4 +36,15 @@ post_install do |installer|
       end
     end
   end
+
+  # Patch bug C++ di OLMKit/include/olm/list.hh agar lolos Clang Xcode 16+
+  olm_list_hh = File.join(installer.sandbox.root, 'OLMKit/include/olm/list.hh')
+  if File.exist?(olm_list_hh)
+    File.chmod(0644, olm_list_hh)
+    content = File.read(olm_list_hh)
+    patched = content
+      .gsub('T * const other_pos = other._data;', 'T const * other_pos = other._data;')
+      .gsub('*this_pos = *other;', '*this_pos = *other_pos;')
+    File.write(olm_list_hh, patched) if patched != content
+  end
 end
