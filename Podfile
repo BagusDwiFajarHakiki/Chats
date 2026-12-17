@@ -85,11 +85,31 @@ post_install do |installer|
   if File.exist?(incoming_sas_m)
     File.chmod(0644, incoming_sas_m)
     content = File.read(incoming_sas_m)
-    patched = content.gsub(
-      /if\s*\(!\[self\.startContent\.method\s+isEqualToString:MXKeyVerificationMethodSAS\]\s*\n\s*\|\|\s*!\[self\.startContent\.shortAuthenticationString\s+containsObject:MXKeyVerificationSASModeDecimal\]\)/m,
-      "if (![self.startContent.method isEqualToString:MXKeyVerificationMethodSAS]\n            || (![self.startContent.shortAuthenticationString containsObject:MXKeyVerificationSASModeDecimal]\n                && ![self.startContent.shortAuthenticationString containsObject:MXKeyVerificationSASModeEmoji]))"
-    )
+    patched = content
+      .gsub(
+        /if\s*\(!\[self\.startContent\.method\s+isEqualToString:MXKeyVerificationMethodSAS\]\s*\n\s*\|\|\s*!\[self\.startContent\.shortAuthenticationString\s+containsObject:MXKeyVerificationSASModeDecimal\]\)/m,
+        "if (![self.startContent.method isEqualToString:MXKeyVerificationMethodSAS]\n            || (![self.startContent.shortAuthenticationString containsObject:MXKeyVerificationSASModeDecimal]\n                && ![self.startContent.shortAuthenticationString containsObject:MXKeyVerificationSASModeEmoji]))"
+      )
+      .gsub(
+        /if\s*\(acceptContent\.isValid\)\s*\{\s*\[self\s+sendToOther:kMXEventTypeStringKeyVerificationAccept\s+content:acceptContent\.JSONDictionary\s+success:\^\{\s*self\.state\s*=\s*MXSASTransactionStateWaitForPartnerKey;\s*\}/m,
+        "if (acceptContent.isValid)\n    {\n        self.state = MXSASTransactionStateWaitForPartnerKey;\n        [self sendToOther:kMXEventTypeStringKeyVerificationAccept content:acceptContent.JSONDictionary success:^{\n        }"
+      )
+      .gsub(
+        /MXWeakify\(self\);\s*\[self\s+sendToOther:kMXEventTypeStringKeyVerificationKey\s+content:bobKeyContent\.JSONDictionary\s+success:\^\{\s*MXStrongifyAndReturnIfNil\(self\);\s*self\.sasBytes\s*=\s*\[self\s+generateSasBytesWithTheirPublicKey:keyContent\.key\s+requestingDevice:self\.otherDevice\s+sasPublicKey:keyContent\.key\s+otherDevice:self\.manager\.crypto\.myDevice\s+otherSasPublicKey:self\.olmSAS\.publicKey\];[\s\S]*?self\.state\s*=\s*MXSASTransactionStateShowSAS;\s*\}/m,
+        "self.sasBytes = [self generateSasBytesWithTheirPublicKey:keyContent.key requestingDevice:self.otherDevice sasPublicKey:keyContent.key otherDevice:self.manager.crypto.myDevice otherSasPublicKey:self.olmSAS.publicKey];\n    self.state = MXSASTransactionStateShowSAS;\n    MXWeakify(self);\n    [self sendToOther:kMXEventTypeStringKeyVerificationKey content:bobKeyContent.JSONDictionary success:^{\n    }"
+      )
     File.write(incoming_sas_m, patched) if patched != content
+  end
+
+  outgoing_sas_m = File.join(installer.sandbox.root, 'MatrixSDK/MatrixSDK/Crypto/Verification/Transactions/SAS/MXOutgoingSASTransaction.m')
+  if File.exist?(outgoing_sas_m)
+    File.chmod(0644, outgoing_sas_m)
+    content = File.read(outgoing_sas_m)
+    patched = content.gsub(
+      /\[self\s+sendToOther:kMXEventTypeStringKeyVerificationKey\s+content:keyContent\.JSONDictionary\s+success:\^\{\s*self\.state\s*=\s*MXSASTransactionStateWaitForPartnerKey;\s*\}/m,
+      "self.state = MXSASTransactionStateWaitForPartnerKey;\n    [self sendToOther:kMXEventTypeStringKeyVerificationKey content:keyContent.JSONDictionary success:^{\n    }"
+    )
+    File.write(outgoing_sas_m, patched) if patched != content
   end
 
   # 3) Tie-breaker standar Matrix saat kedua perangkat mengirim start bersamaan + bersihkan transaksi usang

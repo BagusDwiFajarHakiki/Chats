@@ -278,6 +278,13 @@ enum Theme {
         return f
     }()
 
+    private static let weekdayDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "id_ID")
+        f.dateFormat = "EEEE"
+        return f
+    }()
+
     static func formatChatListTimestamp(_ timestampMs: UInt64) -> String {
         guard timestampMs > 0 else { return "" }
         let date = Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000.0)
@@ -300,9 +307,15 @@ enum Theme {
     static func formatDayHeader(_ timestampMs: UInt64) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000.0)
         let cal = Calendar.current
-        if cal.isDateInToday(date) { return "HARI INI" }
-        if cal.isDateInYesterday(date) { return "KEMARIN" }
-        return sectionDateFormatter.string(from: date).uppercased()
+        if cal.isDateInToday(date) { return "Hari Ini" }
+        if cal.isDateInYesterday(date) { return "Kemarin" }
+        let startOfDate = cal.startOfDay(for: date)
+        let startOfToday = cal.startOfDay(for: Date())
+        if let daysAgo = cal.dateComponents([.day], from: startOfDate, to: startOfToday).day,
+           daysAgo >= 2 && daysAgo < 7 {
+            return weekdayDateFormatter.string(from: date).capitalized
+        }
+        return sectionDateFormatter.string(from: date)
     }
 }
 

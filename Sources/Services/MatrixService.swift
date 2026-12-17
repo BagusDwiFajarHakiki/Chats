@@ -49,6 +49,7 @@ final class MatrixService {
     private var cachedReadTimestamps: [String: UInt64] = [:]
     private var lastReceiptCheckDates: [String: Date] = [:]
     private var resetSummaryAttempted = Set<String>()
+    private var acceptedIncomingTxIds = Set<String>()
     private var roomsUpdateWorkItem: DispatchWorkItem?
     private let openedViewOnceKey = "chats.openedViewOnceEventIds"
 
@@ -300,6 +301,7 @@ final class MatrixService {
         resetSummaryAttempted.removeAll()
         activeVerificationRequest = nil
         lastVerificationErrorMessage = nil
+        acceptedIncomingTxIds.removeAll()
         NotificationCenter.default.post(name: .matrixDidLogout, object: nil)
     }
 
@@ -313,6 +315,7 @@ final class MatrixService {
         activeSASTransaction = nil
         activeVerificationRequest = nil
         lastVerificationErrorMessage = nil
+        acceptedIncomingTxIds.removeAll()
         session?.close()
         session = nil
         restClient = nil
@@ -472,7 +475,17 @@ final class MatrixService {
     private func handleSASTransaction(_ tx: MXSASTransaction) {
         if let incoming = tx as? MXIncomingSASTransaction,
            incoming.state == MXSASTransactionStateIncomingShowAccept {
-            incoming.accept()
+            let txId = incoming.transactionId
+            if !acceptedIncomingTxIds.contains(txId) {
+                // Beri jeda singkat agar auto-accept dari MXKeyVerificationManager jalan lebih dulu tanpa double-accept
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    guard let self = self,
+                          !self.acceptedIncomingTxIds.contains(txId),
+                          incoming.state == MXSASTransactionStateIncomingShowAccept else { return }
+                    self.acceptedIncomingTxIds.insert(txId)
+                    incoming.accept()
+                }
+            }
         }
         activeSASTransaction = tx
         if tx.state == MXSASTransactionStateVerified {
@@ -571,6 +584,7 @@ final class MatrixService {
         activeSASTransaction = nil
         activeVerificationRequest = nil
         lastVerificationErrorMessage = nil
+        acceptedIncomingTxIds.removeAll()
     }
 
     // MARK: - Pemulihan Kunci (SSSS / Recovery Service + Key Backup Server)

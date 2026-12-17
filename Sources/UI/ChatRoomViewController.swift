@@ -39,6 +39,9 @@ final class ChatRoomViewController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let loadOlderButton = UIButton(type: .system)
     private let scrollToBottomButton = UIButton(type: .system)
+    private let floatingDateContainer = UIView()
+    private let floatingDateLabel = UILabel()
+    private var floatingDateHideWorkItem: DispatchWorkItem?
 
     // Floating reaction bar saat pesan ditekan tahan
     private let reactionOverlay = UIView()
@@ -93,6 +96,7 @@ final class ChatRoomViewController: UIViewController {
         audioRecorder?.stop()
         recordingTimer?.invalidate()
         reloadWorkItem?.cancel()
+        floatingDateHideWorkItem?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -101,6 +105,7 @@ final class ChatRoomViewController: UIViewController {
         setupNormalHeader()
         setupTableView()
         setupComposer()
+        setupFloatingDatePill()
         setupScrollToBottomButton()
         setupReactionOverlay()
         setupObservers()
@@ -146,6 +151,8 @@ final class ChatRoomViewController: UIViewController {
         scrollToBottomButton.backgroundColor = Theme.cardBackground
         scrollToBottomButton.setImage(IconFactory.arrowDown(size: 18, color: Theme.secondaryText), for: .normal)
         scrollToBottomButton.tintColor = Theme.secondaryText
+        floatingDateContainer.backgroundColor = Theme.dayPillBackground
+        floatingDateLabel.textColor = Theme.secondaryText
         tableView.reloadData()
     }
 
@@ -667,6 +674,37 @@ final class ChatRoomViewController: UIViewController {
         ])
     }
 
+    private func setupFloatingDatePill() {
+        floatingDateContainer.backgroundColor = Theme.dayPillBackground
+        floatingDateContainer.layer.cornerRadius = 11
+        floatingDateContainer.layer.shadowColor = UIColor.black.cgColor
+        floatingDateContainer.layer.shadowOpacity = 0.09
+        floatingDateContainer.layer.shadowOffset = CGSize(width: 0, height: 1)
+        floatingDateContainer.layer.shadowRadius = 3
+        floatingDateContainer.isUserInteractionEnabled = false
+        floatingDateContainer.alpha = 0
+        floatingDateContainer.isHidden = true
+        floatingDateContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        floatingDateLabel.font = UIFont.boldSystemFont(ofSize: 11.5)
+        floatingDateLabel.textColor = Theme.secondaryText
+        floatingDateLabel.textAlignment = .center
+        floatingDateLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        floatingDateContainer.addSubview(floatingDateLabel)
+        view.addSubview(floatingDateContainer)
+
+        NSLayoutConstraint.activate([
+            floatingDateContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            floatingDateContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            floatingDateContainer.heightAnchor.constraint(equalToConstant: 24),
+
+            floatingDateLabel.leadingAnchor.constraint(equalTo: floatingDateContainer.leadingAnchor, constant: 12),
+            floatingDateLabel.trailingAnchor.constraint(equalTo: floatingDateContainer.trailingAnchor, constant: -12),
+            floatingDateLabel.centerYAnchor.constraint(equalTo: floatingDateContainer.centerYAnchor)
+        ])
+    }
+
     private func setupScrollToBottomButton() {
         scrollToBottomButton.setImage(IconFactory.arrowDown(size: 18, color: Theme.secondaryText), for: .normal)
         scrollToBottomButton.tintColor = Theme.secondaryText
@@ -1063,8 +1101,19 @@ final class ChatRoomViewController: UIViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.events.isEmpty else { return }
             self.tableView.layoutIfNeeded()
-            let maxY = self.clampedContentOffsetY(CGFloat.greatestFiniteMagnitude)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: maxY), animated: animated)
+            let lastRow = self.events.count - 1
+            guard self.tableView.numberOfRows(inSection: 0) > lastRow else { return }
+            let indexPath = IndexPath(row: lastRow, section: 0)
+            self.tableView.scrollToRow(at: indexPath, at: .bottom, animated: animated)
+            if animated {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { [weak self] in
+                    guard let self = self, !self.events.isEmpty else { return }
+                    let targetRow = self.events.count - 1
+                    if self.tableView.numberOfRows(inSection: 0) > targetRow {
+                        self.tableView.scrollToRow(at: IndexPath(row: targetRow, section: 0), at: .bottom, animated: false)
+                    }
+                }
+            }
         }
     }
 
@@ -1877,6 +1926,46 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
         let distanceFromBottom = contentH - (scrollView.contentOffset.y + visibleH)
         let shouldShow = contentH > visibleH && distanceFromBottom > 140
         updateScrollToBottomVisibility(shouldShow)
+
+        if scrollView.isDragging || scrollView.isDecelerating || scrollView.isTracking {
+            updateFloatingDatePill()
+        }
+    }
+
+    private func updateFloatingDatePill() {
+        guard !events.isEmpty,
+              let topRow = tableView.indexPathsForVisibleRows?.min()?.row,
+              topRow < events.count else {
+            return
+        }
+        let dateText = Theme.formatDayHeader(events[topRow].originServerTs)
+        floatingDateLabel.text = dateText
+        floatingDateContainer.layoutIfNeeded()
+
+        if floatingDateContainer.isHidden || floatingDateContainer.alpha < 1 {
+            floatingDateContainer.isHidden = false
+            view.bringSubviewToFront(floatingDateContainer)
+            if !reactionOverlay.isHidden {
+                view.bringSubviewToFront(reactionOverlay)
+            }
+            UIView.animate(withDuration: 0.16) {
+                self.floatingDateContainer.alpha = 1
+            }
+        }
+
+        floatingDateHideWorkItem?.cancel()
+        let hideItem = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            UIView.animate(withDuration: 0.25, animations: {
+                self.floatingDateContainer.alpha = 0
+            }, completion: { finished in
+                if finished && self.floatingDateContainer.alpha == 0 {
+                    self.floatingDateContainer.isHidden = true
+                }
+            })
+        }
+        floatingDateHideWorkItem = hideItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: hideItem)
     }
 
     private func updateScrollToBottomVisibility(_ show: Bool) {
@@ -2430,13 +2519,7 @@ private final class MessageBubbleCell: UITableViewCell {
             bubbleStack.topAnchor.constraint(equalTo: bubbleView.topAnchor, constant: 7),
             bubbleStack.bottomAnchor.constraint(equalTo: bubbleView.bottomAnchor, constant: -6),
             bubbleStack.leadingAnchor.constraint(equalTo: bubbleView.leadingAnchor, constant: 10),
-            bubbleStack.trailingAnchor.constraint(equalTo: bubbleView.trailingAnchor, constant: -10),
-
-            imgHeight,
-            imgWidth,
-            gifHeight,
-            gifWidth,
-            mediaBtnHeight
+            bubbleStack.trailingAnchor.constraint(equalTo: bubbleView.trailingAnchor, constant: -10)
         ])
     }
 
@@ -2548,14 +2631,14 @@ private final class MessageBubbleCell: UITableViewCell {
         messageImageView.contentMode = .scaleAspectFill
         messageImageView.backgroundColor = UIColor(white: 0.92, alpha: 1)
         gifBadgeLabel.isHidden = true
-        imageHeightConstraint?.constant = 0
-        imageWidthConstraint?.constant = 0
+        imageHeightConstraint?.isActive = false
+        imageWidthConstraint?.isActive = false
         loopingGifView.isHidden = true
-        loopingGifHeightConstraint?.constant = 0
-        loopingGifWidthConstraint?.constant = 0
+        loopingGifHeightConstraint?.isActive = false
+        loopingGifWidthConstraint?.isActive = false
         mediaActionButton.isHidden = true
         mediaActionButton.setTitle(nil, for: .normal)
-        mediaButtonHeightConstraint?.constant = 0
+        mediaButtonHeightConstraint?.isActive = false
 
         if event.isRedactedEvent() {
             messageLabel.isHidden = false
@@ -2620,6 +2703,8 @@ private final class MessageBubbleCell: UITableViewCell {
             messageImageView.backgroundColor = .clear
             imageHeightConstraint?.constant = 148
             imageWidthConstraint?.constant = 148
+            imageHeightConstraint?.isActive = true
+            imageWidthConstraint?.isActive = true
             messageLabel.isHidden = true
 
             let expectedId = event.eventId
@@ -2635,6 +2720,7 @@ private final class MessageBubbleCell: UITableViewCell {
             if isViewOnce {
                 mediaActionButton.isHidden = false
                 mediaButtonHeightConstraint?.constant = 38
+                mediaButtonHeightConstraint?.isActive = true
                 if viewOnceOpened {
                     mediaMode = .none
                     mediaActionButton.setTitle("👁️ Foto Sekali Lihat (Sudah dibuka)", for: .normal)
@@ -2652,6 +2738,8 @@ private final class MessageBubbleCell: UITableViewCell {
             messageImageView.image = nil
             imageHeightConstraint?.constant = 175
             imageWidthConstraint?.constant = 215
+            imageHeightConstraint?.isActive = true
+            imageWidthConstraint?.isActive = true
 
             let expectedId = event.eventId
             MatrixService.shared.loadImage(for: event) { [weak self] img in
@@ -2674,6 +2762,7 @@ private final class MessageBubbleCell: UITableViewCell {
             mediaMode = .audio
             mediaActionButton.isHidden = false
             mediaButtonHeightConstraint?.constant = 38
+            mediaButtonHeightConstraint?.isActive = true
             let durMs = (info?["duration"] as? Int) ?? 0
             let secs = max(1, durMs / 1000)
             let durStr = durMs > 0 ? String(format: " (%d:%02d)", secs / 60, secs % 60) : ""
@@ -2694,6 +2783,8 @@ private final class MessageBubbleCell: UITableViewCell {
                 loopingGifView.isHidden = false
                 loopingGifHeightConstraint?.constant = 170
                 loopingGifWidthConstraint?.constant = 215
+                loopingGifHeightConstraint?.isActive = true
+                loopingGifWidthConstraint?.isActive = true
                 messageLabel.isHidden = true
                 let expectedId = event.eventId
                 MatrixService.shared.loadMediaFile(for: event, preferredExtension: "mp4") { [weak self] url in
@@ -2705,6 +2796,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
             mediaActionButton.isHidden = false
             mediaButtonHeightConstraint?.constant = 38
+            mediaButtonHeightConstraint?.isActive = true
             if isViewOnce && viewOnceOpened {
                 mediaMode = .none
                 mediaActionButton.setTitle("👁️ Video Sekali Lihat (Sudah dibuka)", for: .normal)
