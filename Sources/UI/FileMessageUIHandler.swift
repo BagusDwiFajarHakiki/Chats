@@ -1,4 +1,5 @@
 import UIKit
+import MatrixSDK
 
 /// File message UI handler untuk document preview
 class FileMessageUIHandler {

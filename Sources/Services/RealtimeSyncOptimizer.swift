@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import MatrixSDK
 
 /// Optimization untuk real-time sync dan message handling
 class RealtimeSyncOptimizer {

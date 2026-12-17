@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import MatrixSDK
 
 /// Helper untuk file download dan open
 extension MatrixService {
