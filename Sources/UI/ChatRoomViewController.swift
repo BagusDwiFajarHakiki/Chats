@@ -766,10 +766,17 @@ final class ChatRoomViewController: UIViewController {
     private func scheduleTableReload() {
         reloadWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            self?.tableView.reloadData()
+            guard let self = self else { return }
+            // Use batch update untuk smooth animation tanpa flicker
+            UIView.setAnimationsEnabled(false)
+            self.tableView.beginUpdates()
+            self.tableView.reloadSections([0], with: .none)
+            self.tableView.endUpdates()
+            UIView.setAnimationsEnabled(true)
         }
         reloadWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
+        // Reduce debounce dari 0.12s ke 0.06s untuk instant feel
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: item)
     }
 
     @objc private func handleKeyboard(_ note: Notification) {
@@ -2852,35 +2859,23 @@ private final class MessageBubbleCell: UITableViewCell {
             messageLabel.isHidden = true
 
             let expectedId = event.eventId
-            // Coba load dengan fallback retry
-            var retryCount = 0
-            let maxRetries = 2
-            
-            func attemptLoad() {
-                MatrixService.shared.loadImage(for: event) { [weak self] img in
-                    guard let self = self, self.currentEventId == expectedId else { return }
-                    if let img = img {
-                        self.loadedImage = img
-                        self.messageImageView.image = img
-                    } else if retryCount < maxRetries {
-                        retryCount += 1
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            attemptLoad()
-                        }
-                    } else {
-                        // Fallback: tampilkan placeholder untuk iOS 12
-                        if #available(iOS 13.0, *) {
-                            let placeholder = UIImage(systemName: "photo.fill")?.withTintColor(Theme.secondaryText, renderingMode: .alwaysOriginal)
-                            self.messageImageView.image = placeholder
-                        } else {
-                            // iOS 12: gunakan default placeholder (gray square atau nil)
-                            self.messageImageView.backgroundColor = Theme.cardBackground
-                            self.messageImageView.image = nil
-                        }
-                    }
-                }
+            messageImageView.isHidden = false
+            messageImageView.image = nil
+            messageImageView.contentMode = .scaleAspectFill
+            messageImageView.backgroundColor = Theme.cardBackground
+            imageHeightConstraint?.constant = 148
+            imageWidthConstraint?.constant = 148
+            imageHeightConstraint?.isActive = true
+            imageWidthConstraint?.isActive = true
+            textRowStack.isHidden = true
+            messageLabel.isHidden = true
+
+            // Gunakan aggressive retry dengan exponential backoff
+            messageImageView.loadMediaWithRetry(from: event, maxRetries: 4, timeoutPerAttempt: 6.0) { [weak self] img in
+                guard let self = self, self.currentEventId == expectedId else { return }
+                self.loadedImage = img
             }
-            attemptLoad()
+            return
             return
         }
 
@@ -2913,24 +2908,20 @@ private final class MessageBubbleCell: UITableViewCell {
             imageWidthConstraint?.isActive = true
 
             let expectedId = event.eventId
-            var retryCount = 0
-            let maxRetries = 2
-            
-            func attemptLoad() {
-                MatrixService.shared.loadImage(for: event) { [weak self] img in
-                    guard let self = self, self.currentEventId == expectedId else { return }
-                    if let img = img {
-                        self.loadedImage = img
-                        self.messageImageView.image = img
-                    } else if retryCount < maxRetries {
-                        retryCount += 1
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            attemptLoad()
-                        }
-                    }
-                }
+            messageImageView.isHidden = false
+            messageImageView.image = nil
+            messageImageView.contentMode = .scaleAspectFill
+            messageImageView.backgroundColor = Theme.cardBackground
+            imageHeightConstraint?.constant = 220
+            imageWidthConstraint?.constant = 220
+            imageHeightConstraint?.isActive = true
+            imageWidthConstraint?.isActive = true
+
+            // Gunakan aggressive retry dengan exponential backoff
+            messageImageView.loadMediaWithRetry(from: event, maxRetries: 4, timeoutPerAttempt: 6.0) { [weak self] img in
+                guard let self = self, self.currentEventId == expectedId else { return }
+                self.loadedImage = img
             }
-            attemptLoad()
 
             if !ChatRoomMessageHelper.isImageFilename(body) {
                 textRowStack.isHidden = false
@@ -3033,13 +3024,16 @@ private final class MessageBubbleCell: UITableViewCell {
         }
 
         if msgType == "m.file" {
-            textRowStack.isHidden = false
-            messageLabel.isHidden = false
-            noticeIconView.isHidden = false
-            noticeIconView.image = IconFactory.paperclip(size: 15, color: Theme.secondaryText)
-            noticeIconView.tintColor = Theme.secondaryText
-            messageLabel.textColor = Theme.primaryText
-            messageLabel.text = "Berkas: \(body)"
+            FileMessageUIHandler.setupFileUI(
+                in: self,
+                for: event,
+                body: body,
+                bubbleView: bubbleView,
+                textRowStack: textRowStack,
+                messageLabel: messageLabel,
+                noticeIconView: noticeIconView,
+                callbacks: callbacks
+            )
             return
         }
 

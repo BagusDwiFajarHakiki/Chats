@@ -300,7 +300,8 @@ final class ChatListViewController: UIViewController {
             self?.applyRoomsUpdate(animated: true)
         }
         prefsUpdateWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
+        // Reduce debounce dari 0.15s ke 0.05s
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: item)
     }
 
     @objc private func reloadRooms() {
@@ -309,7 +310,8 @@ final class ChatListViewController: UIViewController {
             self?.applyRoomsUpdate(animated: false)
         }
         roomsReloadWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: item)
+        // Reduce debounce dari 0.10s ke 0.03s untuk instant update
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: item)
     }
 
     private func applyRoomsUpdate(animated: Bool) {

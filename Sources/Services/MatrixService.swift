@@ -1694,7 +1694,7 @@ final class MatrixService {
             return
         }
 
-        if let directUserId = room.summary?.directUserId {
+        if let directUserId = room.summary?.directUserId, !directUserId.isEmpty {
             // Cek cache pengguna dulu
             if let userAvatar = session?.user(withUserId: directUserId)?.avatarUrl, !userAvatar.isEmpty {
                 resolvedAvatarUrls[room.roomId] = userAvatar
