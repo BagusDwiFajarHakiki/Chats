@@ -179,8 +179,6 @@ final class ChatPreferences {
 
         let map = archivedMap()
         if let archivedAtMs = map[room.roomId], lastMessageTs > archivedAtMs {
-            // Keluarkan otomatis dari arsip di frontend DAN backend
-            setArchived(room, archived: false, syncServerPrefs: true)
             return false
         }
         return true
@@ -201,17 +199,11 @@ final class ChatPreferences {
             }
             _ = room.addTag(kMXRoomTagLowPriority, withOrder: "0.5") { [weak self] _ in
                 self?.pendingArchiveOverrides.removeValue(forKey: room.roomId)
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .chatPreferencesDidChange, object: nil)
-                }
             }
         } else {
             map.removeValue(forKey: room.roomId)
             _ = room.removeTag(kMXRoomTagLowPriority) { [weak self] _ in
                 self?.pendingArchiveOverrides.removeValue(forKey: room.roomId)
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .chatPreferencesDidChange, object: nil)
-                }
             }
         }
 

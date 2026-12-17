@@ -11,6 +11,8 @@ final class ChatListViewController: UIViewController {
     private let syncTitleLabel = UILabel()
     private var isSearchActive = false
     private var searchDebounceWorkItem: DispatchWorkItem?
+    private var roomsReloadWorkItem: DispatchWorkItem?
+    private var prefsUpdateWorkItem: DispatchWorkItem?
 
     private var activeRooms: [MXRoom] = []
     private var archivedRooms: [MXRoom] = []
@@ -33,6 +35,7 @@ final class ChatListViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        MatrixService.shared.refreshCrossSigningState()
         if lastAppliedThemeDark != Theme.isDark {
             applyTheme()
         }
@@ -55,6 +58,8 @@ final class ChatListViewController: UIViewController {
 
     deinit {
         searchDebounceWorkItem?.cancel()
+        roomsReloadWorkItem?.cancel()
+        prefsUpdateWorkItem?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -267,22 +272,34 @@ final class ChatListViewController: UIViewController {
         syncTitleLabel.text = "Menyinkronkan..."
         syncTitleLabel.sizeToFit()
         MatrixService.shared.triggerManualSync { [weak self] in
-            self?.refreshControl.endRefreshing()
-            self?.reloadRooms()
+            DispatchQueue.main.async {
+                self?.refreshControl.endRefreshing()
+                self?.updateSyncTitle()
+            }
         }
     }
 
     @objc private func handleThemeUpdate() {
         applyTheme()
-        reloadRooms()
+        applyRoomsUpdate(animated: false)
     }
 
     @objc private func handleChatPreferencesChange() {
-        applyRoomsUpdate(animated: true)
+        prefsUpdateWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.applyRoomsUpdate(animated: true)
+        }
+        prefsUpdateWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
     @objc private func reloadRooms() {
-        applyRoomsUpdate(animated: false)
+        roomsReloadWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.applyRoomsUpdate(animated: false)
+        }
+        roomsReloadWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: item)
     }
 
     private func applyRoomsUpdate(animated: Bool) {
@@ -366,16 +383,12 @@ final class ChatListViewController: UIViewController {
     private func refreshVisibleCellsSmoothly() {
         for indexPath in tableView.indexPathsForVisibleRows ?? [] {
             if indexPath.section == 0, let cell = tableView.cellForRow(at: indexPath) as? ArchivedEntryCell {
-                UIView.transition(with: cell.contentView, duration: 0.2, options: [.transitionCrossDissolve]) {
-                    cell.configure(count: self.archivedRooms.count)
-                }
+                cell.configure(count: archivedRooms.count)
             } else if indexPath.section == 1,
                       indexPath.row < activeRooms.count,
                       let cell = tableView.cellForRow(at: indexPath) as? ChatListCell {
                 let room = activeRooms[indexPath.row]
-                UIView.transition(with: cell.contentView, duration: 0.2, options: [.transitionCrossDissolve]) {
-                    cell.configure(with: room, showPinBadge: true)
-                }
+                cell.configure(with: room, showPinBadge: true)
             }
         }
     }
@@ -387,7 +400,11 @@ final class ChatListViewController: UIViewController {
 
     @objc private func handleVerificationUpdate() {
         updateVerificationBanner()
-        guard MatrixService.shared.activeSASTransaction != nil else { return }
+        guard let tx = MatrixService.shared.activeSASTransaction,
+              tx.state != MXSASTransactionStateVerified,
+              tx.state != MXSASTransactionStateCancelled,
+              tx.state != MXSASTransactionStateCancelledByMe,
+              tx.state != MXSASTransactionStateError else { return }
         let presenter = navigationController?.topViewController ?? self
         guard presenter.presentedViewController == nil, !(presenter is VerificationViewController) else { return }
         let vc = VerificationViewController()
@@ -420,15 +437,18 @@ final class ChatListViewController: UIViewController {
     }
 
     @objc private func handleVerifyBannerTap() {
+        guard presentedViewController == nil else { return }
         MatrixService.shared.requestSelfVerification { [weak self] result in
             switch result {
             case .success:
+                guard let self = self, self.presentedViewController == nil else { return }
                 let vc = VerificationViewController()
-                self?.present(vc, animated: true)
+                self.present(vc, animated: true)
             case .failure(let error):
+                guard let self = self else { return }
                 let alert = UIAlertController(title: "Verifikasi", message: error.localizedDescription, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default))
-                self?.present(alert, animated: true)
+                self.present(alert, animated: true)
             }
         }
     }

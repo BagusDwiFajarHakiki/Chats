@@ -31,7 +31,7 @@ enum CredentialStore {
 
         guard let data = try? JSONEncoder().encode(payload) else { return }
 
-        delete()
+        deleteCredentialsOnly()
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -70,13 +70,17 @@ enum CredentialStore {
     }
 
     static func delete() {
+        deleteCredentialsOnly()
+        deleteRecoveryKey()
+    }
+
+    private static func deleteCredentialsOnly() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
         SecItemDelete(query as CFDictionary)
-        deleteRecoveryKey()
     }
 
     // MARK: - Recovery Key Storage (Keychain)

@@ -308,6 +308,7 @@ final class MatrixService {
         acceptedIncomingTxIds.removeAll()
         hasRestoredFullKeyBackupThisSession = false
         hasPreDecryptedRoomHistory = false
+        hasAutoRestoredSavedKey = false
         UserDefaults.standard.removeObject(forKey: openedViewOnceKey)
         UserDefaults.standard.removeObject(forKey: deletedEventIdsKey)
         cachedDeletedEventIds = nil
@@ -326,6 +327,7 @@ final class MatrixService {
         lastVerificationErrorMessage = nil
         acceptedIncomingTxIds.removeAll()
         hasRestoredFullKeyBackupThisSession = false
+        hasAutoRestoredSavedKey = false
         session?.close()
         session = nil
         restClient = nil
@@ -1094,19 +1096,15 @@ final class MatrixService {
         ChatPreferences.shared.syncFromServerAccountData(session)
         ChatPreferences.shared.syncPushRulesUpdated(session)
         cachedLastPreviews.removeAll()
+        cachedLastSenders.removeAll()
+        cachedLastEventIds.removeAll()
         resetSummaryAttempted.removeAll()
         lastReceiptCheckDates.removeAll()
-
         previewDecryptAttempted.removeAll()
-        decryptLatestRoomPreviewsIfNeeded()
 
         let finish: () -> Void = { [weak self] in
             DispatchQueue.main.async {
-                self?.cachedLastPreviews.removeAll()
-                self?.cachedLastSenders.removeAll()
-                self?.cachedLastEventIds.removeAll()
                 self?.decryptLatestRoomPreviewsIfNeeded()
-                NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                 completion()
             }
         }
@@ -1174,10 +1172,6 @@ final class MatrixService {
                     self.cachedLastPreviews.removeValue(forKey: room.roomId)
                     self.cachedLastSenders.removeValue(forKey: room.roomId)
                     self.cachedLastEventIds.removeValue(forKey: room.roomId)
-                    if let summary = room.summary, !self.resetSummaryAttempted.contains(room.roomId) {
-                        self.resetSummaryAttempted.insert(room.roomId)
-                        _ = summary.resetLastMessage({}, failure: { _ in }, commit: true)
-                    }
                 }
                 NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
                 if hasMorePending {
@@ -2070,16 +2064,10 @@ final class MatrixService {
             return nil
         }
 
+        var expectedShaData: Data?
         if let hashes = fileDict["hashes"] as? [AnyHashable: Any],
-           let expectedSha = hashes["sha256"] as? String,
-           let expectedData = decodeUnpaddedBase64(expectedSha) {
-            var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-            data.withUnsafeBytes { ptr in
-                _ = CC_SHA256(ptr.baseAddress, CC_LONG(data.count), &digest)
-            }
-            if Data(digest) != expectedData {
-                return nil
-            }
+           let expectedSha = hashes["sha256"] as? String {
+            expectedShaData = decodeUnpaddedBase64(expectedSha)
         }
 
         var cryptor: CCCryptorRef?
@@ -2138,6 +2126,17 @@ final class MatrixService {
             return nil
         }
         output.count = outLength + finalLength
+
+        if let expectedShaData {
+            var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+            output.withUnsafeBytes { ptr in
+                _ = CC_SHA256(ptr.baseAddress, CC_LONG(output.count), &digest)
+            }
+            guard Data(digest) == expectedShaData else {
+                return nil
+            }
+        }
+
         return output
     }
 

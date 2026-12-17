@@ -796,7 +796,8 @@ final class ChatRoomViewController: UIViewController {
 
     @objc private func handleKeysRestored() {
         DispatchQueue.main.async { [weak self] in
-            self?.reloadTimelineFromStart()
+            self?.retryDecryptingCurrentEvents()
+            self?.scheduleTableReload()
         }
     }
 
@@ -1037,6 +1038,15 @@ final class ChatRoomViewController: UIViewController {
 
     @objc private func handleLoadOlder() {
         paginateBackwards(count: 35, scrollToBottomOnFinish: false)
+    }
+
+    private func maybeAutoPaginateIfAtTop(_ scrollView: UIScrollView) {
+        let threshold = -scrollView.adjustedContentInset.top + 8
+        guard scrollView.contentOffset.y <= threshold,
+              !isPaginating,
+              events.count >= 15,
+              liveTimeline?.canPaginate(.backwards) == true else { return }
+        paginateBackwards(count: 30, scrollToBottomOnFinish: false)
     }
 
     private func paginateBackwards(count: UInt, scrollToBottomOnFinish: Bool, isInitialPagination: Bool = false) {
@@ -1968,14 +1978,7 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView.contentOffset.y <= 5,
-           !scrollView.isDragging,
-           !scrollView.isTracking,
-           !isPaginating,
-           events.count >= 15,
-           liveTimeline?.canPaginate(.backwards) == true {
-            paginateBackwards(count: 30, scrollToBottomOnFinish: false)
-        }
+        maybeAutoPaginateIfAtTop(scrollView)
 
         let contentH = scrollView.contentSize.height
         let visibleH = scrollView.bounds.height
@@ -1986,6 +1989,20 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
         if scrollView.isDragging || scrollView.isDecelerating || scrollView.isTracking {
             updateFloatingDatePill()
         }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            maybeAutoPaginateIfAtTop(scrollView)
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        maybeAutoPaginateIfAtTop(scrollView)
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        maybeAutoPaginateIfAtTop(scrollView)
     }
 
     private func updateFloatingDatePill() {
@@ -2589,7 +2606,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
             bubbleView.topAnchor.constraint(equalTo: dayPillLabel.bottomAnchor, constant: 4),
             bubbleView.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.78),
-            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 68),
+            bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
 
             reactionsStack.topAnchor.constraint(equalTo: bubbleView.bottomAnchor, constant: 2),
             reactionsStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
