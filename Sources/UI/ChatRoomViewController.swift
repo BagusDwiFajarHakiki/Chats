@@ -25,6 +25,7 @@ final class ChatRoomViewController: UIViewController {
     private let initialUnreadCount: Int
     private let initialReadMarkerEventId: String?
     private var preservedReplyByEventId: [String: ReplyPreviewInfo] = [:]
+    private var latestReadTimestamp: UInt64 = 0
     private var reloadWorkItem: DispatchWorkItem?
 
     // Audio playback & recording
@@ -1307,13 +1308,6 @@ final class ChatRoomViewController: UIViewController {
         recordingTimer = nil
         audioRecorder?.stop()
         audioRecorder = nil
-
-        let durationMs: UInt
-        if let start = recordingStartDate {
-            durationMs = UInt(max(500, Date().timeIntervalSince(start) * 1000))
-        } else {
-            durationMs = 1000
-        }
 
         recordingBarHeightConstraint?.constant = 0
         UIView.animate(withDuration: 0.15) {
