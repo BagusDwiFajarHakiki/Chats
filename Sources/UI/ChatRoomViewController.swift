@@ -655,11 +655,11 @@ final class ChatRoomViewController: UIViewController {
 
     private func setupTimeline() {
         // Muat dulu pesan yang sudah tersimpan di store lokal agar langsung tampil
-        if let enumerator = room.enumeratorForStoredMessages(withTypeIn: [kMXEventTypeStringRoomMessage, kMXEventTypeStringRoomEncrypted]) {
-            var count = 0
-            while count < 40, let event = enumerator.nextEvent {
+        if let enumerator = room.enumeratorForStoredMessages {
+            var scanned = 0
+            while scanned < 200 && events.count < 40, let event = enumerator.nextEvent {
                 appendInitialStoredEvent(event)
-                count += 1
+                scanned += 1
             }
             if !events.isEmpty {
                 events.sort { $0.originServerTs < $1.originServerTs }

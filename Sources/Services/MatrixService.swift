@@ -425,15 +425,15 @@ final class MatrixService {
                     DispatchQueue.main.async {
                         NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
                     }
-                }, failure: nil)
+                }, failure: { _ in })
             } else {
                 _ = backup.restore(version, withPassword: secret, room: nil, session: nil, success: { _, _ in
                     DispatchQueue.main.async {
                         NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
                     }
-                }, failure: nil)
+                }, failure: { _ in })
             }
-        }, failure: nil)
+        }, failure: { _ in })
     }
 
     private func restoreFromServerKeyBackup(
@@ -647,10 +647,32 @@ final class MatrixService {
     // MARK: - Media Download (Avatar, Gambar, Video, Voice Note — Plain & Encrypted)
 
     func loadAvatar(for room: MXRoom, completion: @escaping (UIImage?) -> Void) {
-        guard let mxcUrl = room.summary?.avatar, !mxcUrl.isEmpty else {
-            completion(nil)
+        if let mxcUrl = room.summary?.avatar, !mxcUrl.isEmpty {
+            downloadAvatar(from: mxcUrl, completion: completion)
             return
         }
+
+        if let directUserId = room.summary?.directUserId {
+            if let userAvatar = session?.user(withUserId: directUserId)?.avatarUrl, !userAvatar.isEmpty {
+                downloadAvatar(from: userAvatar, completion: completion)
+                return
+            }
+            if let restClient = restClient {
+                restClient.avatarUrl(forUser: directUserId) { [weak self] (response: MXResponse<URL>) in
+                    if let urlStr = response.value?.absoluteString, !urlStr.isEmpty {
+                        self?.downloadAvatar(from: urlStr, completion: completion)
+                    } else {
+                        DispatchQueue.main.async { completion(nil) }
+                    }
+                }
+                return
+            }
+        }
+
+        completion(nil)
+    }
+
+    private func downloadAvatar(from mxcUrl: String, completion: @escaping (UIImage?) -> Void) {
         let cacheKey = ("avatar_" + mxcUrl) as NSString
         if let cached = imageCache.object(forKey: cacheKey) {
             completion(cached)
