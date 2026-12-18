@@ -2266,6 +2266,7 @@ private final class MessageBubbleCell: UITableViewCell {
     private var loadedImage: UIImage?
     private var detectedURL: URL?
     private var callbacks: MessageBubbleCallbacks?
+    private weak var parentViewController: UIViewController?
     private var mediaMode: MediaTapMode = .none
     private var swipeTriggered = false
     private var swipePanGesture: UIPanGestureRecognizer?
@@ -2674,6 +2675,7 @@ private final class MessageBubbleCell: UITableViewCell {
         viewController: UIViewController
     ) {
         self.callbacks = callbacks
+        self.parentViewController = viewController
         self.currentEventId = event.eventId
         self.currentSenderId = event.sender
         self.loadedImage = nil
@@ -3033,7 +3035,7 @@ private final class MessageBubbleCell: UITableViewCell {
                 textRowStack: textRowStack,
                 messageLabel: messageLabel,
                 noticeIconView: noticeIconView,
-                viewController: viewController
+                viewController: parentViewController
             )
             return
         }
