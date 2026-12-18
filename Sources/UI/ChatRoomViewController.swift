@@ -3012,12 +3012,17 @@ private final class MessageBubbleCell: UITableViewCell {
             } else {
                 let durMs = (info?["duration"] as? Int) ?? 0
                 let secs = max(1, durMs / 1000)
-                let durStr = durMs > 0 ? String(format: " (%d:%02d)", secs / 60, secs % 60) : ""
+                let durStr = durMs > 0 ? String(format: "%d:%02d", secs / 60, secs % 60) : ""
                 let iconImg = isViewOnce ? IconFactory.eye(visible: true, size: 17, color: Theme.waTealGreen) : IconFactory.play(size: 16, color: Theme.waTealGreen)
                 mediaActionButton.setImage(iconImg, for: .normal)
                 mediaActionButton.tintColor = Theme.waTealGreen
-                let prefix = isViewOnce ? "Video sekali lihat" : "Putar Video"
-                mediaActionButton.setTitle("\(prefix)\(durStr)", for: .normal)
+                mediaActionButton.setTitle("", for: .normal)
+                mediaActionButton.isHidden = true
+                
+                // Add duration overlay ke image
+                if !durStr.isEmpty {
+                    self.addDurationOverlay(to: messageImageView, duration: durStr)
+                }
             }
 
             let caption = ChatRoomMessageHelper.stripReplyFallback(from: rawBody)
@@ -3135,7 +3140,60 @@ private final class MessageBubbleCell: UITableViewCell {
             callbacks?.onLinkTap(url)
         }
     }
-
+    
+    private func addDurationOverlay(to imageView: UIImageView, duration: String) {
+        // Remove existing overlay
+        imageView.subviews.forEach { view in
+            if view.tag == 9999 { view.removeFromSuperview() }
+        }
+        
+        // Play button di tengah
+        let playBtn = UIButton(type: .system)
+        playBtn.tag = 9999
+        playBtn.setImage(IconFactory.play(size: 28, color: .white), for: .normal)
+        playBtn.tintColor = .white
+        playBtn.backgroundColor = UIColor(white: 0, alpha: 0.5)
+        playBtn.layer.cornerRadius = 20
+        playBtn.isUserInteractionEnabled = false
+        imageView.addSubview(playBtn)
+        playBtn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            playBtn.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
+            playBtn.centerYAnchor.constraint(equalTo: imageView.centerYAnchor),
+            playBtn.widthAnchor.constraint(equalToConstant: 40),
+            playBtn.heightAnchor.constraint(equalToConstant: 40)
+        ])
+        
+        // Duration di kanan bawah
+        let durationContainer = UIView()
+        durationContainer.tag = 9998
+        durationContainer.backgroundColor = UIColor(white: 0, alpha: 0.6)
+        durationContainer.layer.cornerRadius = 4
+        durationContainer.clipsToBounds = true
+        
+        let label = UILabel()
+        label.text = duration
+        label.font = UIFont.boldSystemFont(ofSize: 11)
+        label.textColor = .white
+        label.textAlignment = .center
+        
+        durationContainer.addSubview(label)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: durationContainer.topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: durationContainer.bottomAnchor, constant: -2),
+            label.leadingAnchor.constraint(equalTo: durationContainer.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: durationContainer.trailingAnchor, constant: -4)
+        ])
+        
+        imageView.addSubview(durationContainer)
+        durationContainer.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            durationContainer.bottomAnchor.constraint(equalTo: imageView.bottomAnchor, constant: -6),
+            durationContainer.trailingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: -6)
+        ])
+    }
+    
     private func configureReactions(_ reactions: [MXReactionCount]) {
         for view in reactionsStack.arrangedSubviews {
             reactionsStack.removeArrangedSubview(view)

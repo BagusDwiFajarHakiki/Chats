@@ -2102,7 +2102,7 @@ final class MatrixService {
                 return
             }
             var req = URLRequest(url: url)
-            req.timeoutInterval = 25
+            req.timeoutInterval = 10
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
             URLSession.shared.dataTask(with: req) { [weak self] data, response, _ in
