@@ -1,57 +1,14 @@
-import Foundation
 import UIKit
 import MatrixSDK
 
-/// Optimization untuk real-time sync dan message handling
+/// Optimasi realtime sync dan media loading untuk chat
 class RealtimeSyncOptimizer {
-    
     static let shared = RealtimeSyncOptimizer()
     
-    private var roomUpdateDebounceTimers: [String: Timer] = [:]
-    private var chatListUpdateTimer: Timer?
-    
-    /// Trigger room update dengan debounce yang lebih aggressive (0.05s instead of 0.10-0.15s)
-    func scheduleRoomUpdate(for roomId: String, priority: Bool = false) {
-        let delay: TimeInterval = priority ? 0.05 : 0.08
-        
-        // Cancel existing timer
-        roomUpdateDebounceTimers[roomId]?.invalidate()
-        
-        let timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            NotificationCenter.default.post(name: NSNotification.Name("RoomSummaryDidUpdate_\(roomId)"), object: nil)
-            self?.roomUpdateDebounceTimers.removeValue(forKey: roomId)
-        }
-        roomUpdateDebounceTimers[roomId] = timer
-    }
-    
-    /// Trigger chat list update dengan priority (immediate untuk pesan baru, debounced untuk lain)
-    func scheduleChatListUpdate(immediate: Bool = false) {
-        chatListUpdateTimer?.invalidate()
-        
-        let work = {
-            NotificationCenter.default.post(name: NSNotification.Name("ChatListDidUpdate"), object: nil)
-        }
-        
-        if immediate {
-            DispatchQueue.main.async { work() }
-        } else {
-            chatListUpdateTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                DispatchQueue.main.async { work() }
-            }
-        }
-    }
-    
-    func cleanup() {
-        roomUpdateDebounceTimers.forEach { $0.value.invalidate() }
-        roomUpdateDebounceTimers.removeAll()
-        chatListUpdateTimer?.invalidate()
-        chatListUpdateTimer = nil
-    }
+    private let imageLoadQueue = DispatchQueue(label: "com.chats.imageload", attributes: .concurrent)
 }
 
-/// Helper untuk media loading dengan aggressive retry
 extension UIImageView {
-    
     func loadMediaWithRetry(from event: MXEvent, maxRetries: Int = 4, timeoutPerAttempt: TimeInterval = 6.0, completion: ((UIImage?) -> Void)? = nil) {
         var retryCount = 0
         let startTime = Date()
@@ -75,31 +32,51 @@ extension UIImageView {
                 retryCount += 1
                 let elapsedTime = Date().timeIntervalSince(startTime)
                 
-                if retryCount < maxRetries && elapsedTime < (timeoutPerAttempt * Double(maxRetries)) {
-                    // Exponential backoff dengan jitter
-                    let baseDelay = pow(1.5, Double(retryCount - 1)) * 0.2
-                    let jitter = Double.random(in: 0..<0.1)
-                    let delay = baseDelay + jitter
-                    
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        attemptLoad()
-                    }
-                } else {
-                    // Final fallback
+                if retryCount >= maxRetries || elapsedTime > (TimeInterval(maxRetries) * timeoutPerAttempt) {
+                    // Final fallback: show placeholder
                     DispatchQueue.main.async {
-                        if #available(iOS 13.0, *) {
-                            let placeholder = UIImage(systemName: "photo.fill")?.withTintColor(.gray, renderingMode: .alwaysOriginal)
-                            self.image = placeholder
-                        } else {
-                            self.backgroundColor = UIColor(white: 0.9, alpha: 1.0)
-                            self.image = nil
-                        }
+                        self.backgroundColor = UIColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1.0)
+                        self.image = self.createPlaceholderImage()
+                        self.contentMode = .center
                         completion?(nil)
                     }
+                    return
+                }
+                
+                // Exponential backoff retry
+                let delay = TimeInterval(pow(2.0, Double(retryCount - 1)))
+                DispatchQueue.main.asyncAfter(deadline: .now() + min(delay, timeoutPerAttempt)) {
+                    attemptLoad()
                 }
             }
         }
         
         attemptLoad()
+    }
+    
+    private func createPlaceholderImage() -> UIImage? {
+        let rect = CGRect(x: 0, y: 0, width: 40, height: 40)
+        UIGraphicsBeginImageContextWithOptions(rect.size, false, 0)
+        defer { UIGraphicsEndImageContext() }
+        
+        // Draw photo icon using bezier paths (iOS 12 compatible)
+        let gray = UIColor.lightGray
+        gray.setStroke()
+        
+        // Frame
+        UIBezierPath(rect: CGRect(x: 2, y: 4, width: 36, height: 28)).stroke()
+        
+        // Circle (sun icon di kanan atas)
+        UIBezierPath(arcCenter: CGPoint(x: 28, y: 10), radius: 3, startAngle: 0, endAngle: .pi * 2, clockwise: true).stroke()
+        
+        // Mountain lines
+        let mountain = UIBezierPath()
+        mountain.move(to: CGPoint(x: 2, y: 24))
+        mountain.addLine(to: CGPoint(x: 12, y: 12))
+        mountain.addLine(to: CGPoint(x: 22, y: 20))
+        mountain.addLine(to: CGPoint(x: 38, y: 6))
+        mountain.stroke()
+        
+        return UIGraphicsGetImageFromCurrentImageContext()
     }
 }

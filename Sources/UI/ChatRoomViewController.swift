@@ -1006,12 +1006,18 @@ final class ChatRoomViewController: UIViewController {
             events.append(event)
             room.markAllAsRead()
             if !isPaginating {
-                if event.originServerTs >= lastTs && tableView.window != nil && tableView.numberOfRows(inSection: 0) == prevCount {
-                    tableView.insertRows(at: [IndexPath(row: events.count - 1, section: 0)], with: .bottom)
-                } else {
-                    events.sort { $0.originServerTs < $1.originServerTs }
-                    tableView.reloadData()
+                // Debounce reload untuk prevent spam
+                reloadWorkItem?.cancel()
+                reloadWorkItem = DispatchWorkItem { [weak self] in
+                    guard let self = self else { return }
+                    if event.originServerTs >= lastTs && self.tableView.window != nil && self.tableView.numberOfRows(inSection: 0) == prevCount {
+                        self.tableView.insertRows(at: [IndexPath(row: self.events.count - 1, section: 0)], with: .bottom)
+                    } else {
+                        self.events.sort { $0.originServerTs < $1.originServerTs }
+                        self.tableView.reloadData()
+                    }
                 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: reloadWorkItem!)
             }
         }
 
@@ -2879,7 +2885,6 @@ private final class MessageBubbleCell: UITableViewCell {
                 guard let self = self, self.currentEventId == expectedId else { return }
                 self.loadedImage = img
             }
-            return
             return
         }
 
