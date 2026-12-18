@@ -3035,7 +3035,7 @@ private final class MessageBubbleCell: UITableViewCell {
                 textRowStack: textRowStack,
                 messageLabel: messageLabel,
                 noticeIconView: noticeIconView,
-                viewController: parentViewController
+                viewController: parentViewController ?? UIViewController()
             )
             return
         }
