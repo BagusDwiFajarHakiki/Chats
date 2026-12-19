@@ -2304,6 +2304,11 @@ private final class MessageBubbleCell: UITableViewCell {
         senderAvatarImageView.image = nil
         loadedImage = nil
         replyTargetId = nil
+        mediaActionButton.isHidden = true
+        mediaActionButton.setTitle(nil, for: .normal)
+        mediaActionButton.setImage(nil, for: .normal)
+        // Remove overlays
+        messageImageView.subviews.forEach { if $0.tag == 9999 || $0.tag == 9998 { $0.removeFromSuperview() } }
     }
 
     private func setupGestures() {
@@ -2725,7 +2730,8 @@ private final class MessageBubbleCell: UITableViewCell {
         reactionsLeadingConstraint?.isActive = !isOutgoing
         reactionsTrailingConstraint?.isActive = isOutgoing
 
-        if showGroupSenderAvatar, let senderId = event.sender {
+        // Tampilkan avatar sender untuk incoming message (termasuk direct chat)
+        if !isOutgoing, let senderId = event.sender {
             senderAvatarView.isHidden = false
             let nameForInitials = senderName ?? senderId
             senderAvatarView.backgroundColor = Theme.avatarColor(for: senderId)
@@ -2869,17 +2875,6 @@ private final class MessageBubbleCell: UITableViewCell {
             messageLabel.isHidden = true
 
             let expectedId = event.eventId
-            messageImageView.isHidden = false
-            messageImageView.image = nil
-            messageImageView.contentMode = .scaleAspectFill
-            messageImageView.backgroundColor = Theme.cardBackground
-            imageHeightConstraint?.constant = 148
-            imageWidthConstraint?.constant = 148
-            imageHeightConstraint?.isActive = true
-            imageWidthConstraint?.isActive = true
-            textRowStack.isHidden = true
-            messageLabel.isHidden = true
-
             // Gunakan aggressive retry dengan exponential backoff
             messageImageView.loadMediaWithRetry(from: event, maxRetries: 4, timeoutPerAttempt: 6.0) { [weak self] img in
                 guard let self = self, self.currentEventId == expectedId else { return }
