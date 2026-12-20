@@ -2887,6 +2887,12 @@ private final class MessageBubbleCell: UITableViewCell {
                     self.messageImageView.image = img
                 } else {
                     self.messageImageView.backgroundColor = UIColor(white: 0.92, alpha: 1)
+                    let err = MatrixService.shared.lastMediaError
+                    self.textRowStack.isHidden = false
+                    self.messageLabel.isHidden = false
+                    self.messageLabel.font = UIFont.systemFont(ofSize: 10)
+                    self.messageLabel.textColor = .systemRed
+                    self.messageLabel.text = err.isEmpty ? "Gagal muat stiker" : err
                 }
             }
             return
@@ -2931,9 +2937,18 @@ private final class MessageBubbleCell: UITableViewCell {
             imageWidthConstraint?.isActive = true
 
             MatrixService.shared.loadImage(for: event) { [weak self] img in
-                guard let self = self, self.currentEventId == expectedId, let img = img else { return }
-                self.loadedImage = img
-                self.messageImageView.image = img
+                guard let self = self, self.currentEventId == expectedId else { return }
+                if let img = img {
+                    self.loadedImage = img
+                    self.messageImageView.image = img
+                } else {
+                    let err = MatrixService.shared.lastMediaError
+                    self.textRowStack.isHidden = false
+                    self.messageLabel.isHidden = false
+                    self.messageLabel.font = UIFont.systemFont(ofSize: 10)
+                    self.messageLabel.textColor = .systemRed
+                    self.messageLabel.text = err.isEmpty ? "Gagal muat foto" : err
+                }
             }
 
             if !ChatRoomMessageHelper.isImageFilename(body) {

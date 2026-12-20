@@ -33,6 +33,7 @@ final class MatrixService {
     private let imageCache = NSCache<NSString, UIImage>()
     private var avatarCache: [String: UIImage] = [:]
     private let mediaURLCache = NSCache<NSString, NSURL>()
+    private(set) var lastMediaError: String = ""
     private var resolvedAvatarUrls: [String: String] = [:]
     private var resolvedUserAvatarUrls: [String: String] = [:]
     private var cachedUserDisplayNames: [String: String] = [:]
@@ -2140,8 +2141,10 @@ final class MatrixService {
             URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if let error = error {
+                    self?.lastMediaError = "HTTP err(\(index)): \(error.localizedDescription)"
                     print("[ChatsMedia] HTTP err (\(index)): \(error.localizedDescription) url=\(url.path)")
                 } else if !(200..<300).contains(status) || data == nil || data?.isEmpty == true {
+                    self?.lastMediaError = "HTTP \(status) len=\(data?.count ?? 0) idx=\(index)"
                     print("[ChatsMedia] HTTP status=\(status) len=\(data?.count ?? 0) idx=\(index) url=\(url.path)")
                 }
                 guard (200..<300).contains(status), let rawData = data, !rawData.isEmpty else {
@@ -2152,6 +2155,7 @@ final class MatrixService {
                 let finalData: Data
                 if let fileDict = encryptedFileDict {
                     guard let decrypted = self?.decryptMatrixEncryptedFile(data: rawData, fileDict: fileDict) else {
+                        self?.lastMediaError = "Decrypt gagal len=\(rawData.count)"
                         print("[ChatsMedia] Decrypt FAIL len=\(rawData.count) idx=\(index)")
                         attempt(index: index + 1)
                         return
