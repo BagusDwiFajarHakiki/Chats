@@ -2191,10 +2191,12 @@ final class MatrixService {
     }
 
     private func decryptMatrixEncryptedFile(data: Data, fileDict: [AnyHashable: Any]) -> Data? {
-        guard let keyObj = fileDict["key"] as? [AnyHashable: Any],
-              let kStr = keyObj["k"] as? String,
-              let ivStr = fileDict["iv"] as? String else {
-            lastMediaError = "Dec: key/iv nil"
+        let keyObj = (fileDict["key"] as? [AnyHashable: Any]) ?? (fileDict["key"] as? NSDictionary as? [AnyHashable: Any])
+        let kStr = (keyObj?["k"] as? String) ?? (fileDict["k"] as? String)
+        let ivStr = fileDict["iv"] as? String
+        guard let kStr = kStr, let ivStr = ivStr else {
+            let keys = fileDict.keys.map { "\($0)" }.sorted().joined(separator: ",")
+            lastMediaError = "Dec: key/iv nil [\(keys)]"
             return nil
         }
         guard let keyData = decodeUnpaddedBase64(kStr),
