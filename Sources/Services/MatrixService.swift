@@ -718,12 +718,11 @@ final class MatrixService {
         if !force && hasRestoredFullKeyBackupThisSession {
             return
         }
-        hasRestoredFullKeyBackupThisSession = true
         _ = backup.version(nil, success: { [weak self] version in
-            guard let version = version else { return }
+            guard let self = self, let version = version else { return }
             _ = backup.restore(usingPrivateKeyKeyBackup: version, room: nil, session: nil, success: { _, imported in
                 DispatchQueue.main.async {
-                    guard let self = self else { return }
+                    self.hasRestoredFullKeyBackupThisSession = true
                     self.cachedLastPreviews.removeAll()
                     self.resetSummaryAttempted.removeAll()
                     self.previewDecryptAttempted.removeAll()
@@ -1721,7 +1720,6 @@ final class MatrixService {
                         self?.resolvedAvatarUrls[room.roomId] = urlStr
                         self?.downloadAvatar(from: urlStr, roomId: room.roomId, completion: completion)
                     } else {
-                        self?.failedAvatarUsers.insert(directUserId)
                         DispatchQueue.main.async { completion(nil) }
                     }
                 }

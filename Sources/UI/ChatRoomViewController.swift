@@ -1069,7 +1069,6 @@ final class ChatRoomViewController: UIViewController {
         let threshold = -scrollView.adjustedContentInset.top + 8
         guard scrollView.contentOffset.y <= threshold,
               !isPaginating,
-              events.count >= 15,
               liveTimeline?.canPaginate(.backwards) == true else { return }
         paginateBackwards(count: 30, scrollToBottomOnFinish: false)
     }

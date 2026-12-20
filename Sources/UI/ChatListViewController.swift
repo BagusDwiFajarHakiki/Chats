@@ -283,8 +283,9 @@ final class ChatListViewController: UIViewController {
         syncTitleLabel.sizeToFit()
         MatrixService.shared.triggerManualSync { [weak self] in
             DispatchQueue.main.async {
-                self?.refreshControl.endRefreshing()
-                self?.updateSyncTitle()
+                guard let self = self else { return }
+                self.refreshControl.endRefreshing()
+                self.applyRoomsUpdate(animated: false)
             }
         }
     }
@@ -331,6 +332,7 @@ final class ChatListViewController: UIViewController {
 
         let canAnimate = animated
             && tableView.window != nil
+            && !refreshControl.isRefreshing
             && (!oldActiveIds.isEmpty || oldHasArchive)
             && Set(oldActiveIds).count == oldActiveIds.count
             && Set(newActiveIds).count == newActiveIds.count
@@ -449,18 +451,28 @@ final class ChatListViewController: UIViewController {
     }
 
     @objc private func handleVerifyBannerTap() {
-        guard presentedViewController == nil else { return }
+        let presenter = navigationController?.topViewController ?? self
+        guard presenter.presentedViewController == nil, !(presenter is VerificationViewController) else { return }
+        if MatrixService.shared.activeSASTransaction != nil {
+            presenter.present(VerificationViewController(), animated: true)
+            return
+        }
         MatrixService.shared.requestSelfVerification { [weak self] result in
+            guard let self = self else { return }
+            let target = self.navigationController?.topViewController ?? self
             switch result {
             case .success:
-                guard let self = self, self.presentedViewController == nil else { return }
+                guard target.presentedViewController == nil, !(target is VerificationViewController) else { return }
                 let vc = VerificationViewController()
-                self.present(vc, animated: true)
+                target.present(vc, animated: true)
             case .failure(let error):
-                guard let self = self else { return }
+                if MatrixService.shared.activeSASTransaction != nil {
+                    target.present(VerificationViewController(), animated: true)
+                    return
+                }
                 let alert = UIAlertController(title: "Verifikasi", message: error.localizedDescription, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default))
-                self.present(alert, animated: true)
+                target.present(alert, animated: true)
             }
         }
     }
