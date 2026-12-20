@@ -797,8 +797,8 @@ final class MatrixService {
 
         configureUnverifiedDevicePolicy(for: room)
         refreshCrossSigningState()
-        restoreSavedKeyBackupIfNeeded(force: true)
-        restoreFullKeyBackupIfAvailable(force: true)
+        restoreSavedKeyBackupIfNeeded(force: false)
+        restoreFullKeyBackupIfAvailable(force: false)
 
         session.decryptEvents(undecrypted, inTimeline: timelineId) { [weak self] failed in
             DispatchQueue.main.async {

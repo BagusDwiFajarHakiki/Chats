@@ -2729,8 +2729,8 @@ private final class MessageBubbleCell: UITableViewCell {
         reactionsLeadingConstraint?.isActive = !isOutgoing
         reactionsTrailingConstraint?.isActive = isOutgoing
 
-        // Tampilkan avatar sender untuk incoming message (termasuk direct chat)
-        if !isOutgoing, let senderId = event.sender {
+        // Tampilkan avatar sender hanya untuk grup chat
+        if showGroupSenderAvatar, let senderId = event.sender {
             senderAvatarView.isHidden = false
             let nameForInitials = senderName ?? senderId
             senderAvatarView.backgroundColor = Theme.avatarColor(for: senderId)
@@ -3032,7 +3032,9 @@ private final class MessageBubbleCell: UITableViewCell {
         }
 
         if msgType == "m.file" {
-            let fileName = body.isEmpty ? "Berkas" : body
+            let contentFilename = (content["filename"] as? String) ?? ""
+            let rawName = !contentFilename.isEmpty ? contentFilename : body
+            let fileName = rawName.isEmpty ? "Berkas" : rawName
             let ext = URL(fileURLWithPath: fileName).pathExtension.uppercased()
             let typeLabel: String
             switch ext {
@@ -3042,13 +3044,13 @@ private final class MessageBubbleCell: UITableViewCell {
             case "PPT", "PPTX": typeLabel = "PPT (\(ext))"
             case "ZIP", "RAR", "7Z": typeLabel = "Arsip (\(ext))"
             case "TXT": typeLabel = "Teks (TXT)"
-            default: typeLabel = ext.isEmpty ? "Berkas" : ext
+            default: typeLabel = ext
             }
             textRowStack.isHidden = false
             messageLabel.isHidden = false
             messageLabel.textColor = Theme.primaryText
             messageLabel.font = UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize, weight: .medium)
-            messageLabel.text = "\(typeLabel) · \(fileName)"
+            messageLabel.text = typeLabel.isEmpty ? fileName : "\(typeLabel) · \(fileName)"
             return
         }
 
