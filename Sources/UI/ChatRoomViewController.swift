@@ -2920,7 +2920,6 @@ private final class MessageBubbleCell: UITableViewCell {
             imageHeightConstraint?.isActive = true
             imageWidthConstraint?.isActive = true
 
-            let expectedId = event.eventId
             MatrixService.shared.loadImage(for: event) { [weak self] img in
                 guard let self = self, self.currentEventId == expectedId, let img = img else { return }
                 self.loadedImage = img
