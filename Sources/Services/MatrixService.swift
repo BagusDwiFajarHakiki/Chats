@@ -2191,6 +2191,15 @@ final class MatrixService {
     }
 
     private func decryptMatrixEncryptedFile(data: Data, fileDict: [AnyHashable: Any]) -> Data? {
+        if let floeHeader = fileDict["floe_header"] as? String,
+           let floeKey = fileDict["floe_key"] as? String {
+            let (plain, err) = FloeDecryptor.decrypt(ciphertext: data, headerBase64: floeHeader, keyBase64: floeKey)
+            if let plain = plain {
+                return plain
+            }
+            lastMediaError = err ?? "FLOE: decrypt fail"
+            return nil
+        }
         let keyObj = (fileDict["key"] as? [AnyHashable: Any]) ?? (fileDict["key"] as? NSDictionary as? [AnyHashable: Any])
         let kStr = (keyObj?["k"] as? String) ?? (fileDict["k"] as? String)
         let ivStr = fileDict["iv"] as? String
