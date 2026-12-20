@@ -2141,13 +2141,14 @@ final class MatrixService {
             URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if let error = error {
-                    if let self = self, !self.lastMediaError.hasPrefix("FLOE:") && !self.lastMediaError.hasPrefix("Dec:") {
-                        self.lastMediaError = "HTTP err(\(index)): \(error.localizedDescription)"
+                    if let self = self, index == 0 && !self.lastMediaError.hasPrefix("FLOE:") && !self.lastMediaError.hasPrefix("Dec:") {
+                        self.lastMediaError = "HTTP err \(serverName): \(error.localizedDescription)"
                     }
                     print("[ChatsMedia] HTTP err (\(index)): \(error.localizedDescription) url=\(url.path)")
                 } else if !(200..<300).contains(status) || data == nil || data?.isEmpty == true {
-                    if let self = self, !self.lastMediaError.hasPrefix("FLOE:") && !self.lastMediaError.hasPrefix("Dec:") {
-                        self.lastMediaError = "HTTP \(status) len=\(data?.count ?? 0) idx=\(index)"
+                    if let self = self, index == 0 && !self.lastMediaError.hasPrefix("FLOE:") && !self.lastMediaError.hasPrefix("Dec:") {
+                        let shortId = String(mediaId.prefix(12))
+                        self.lastMediaError = "HTTP \(status) \(serverName)/\(shortId)"
                     }
                     print("[ChatsMedia] HTTP status=\(status) len=\(data?.count ?? 0) idx=\(index) url=\(url.path)")
                 }
