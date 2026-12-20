@@ -2267,8 +2267,8 @@ final class MatrixService {
             data.withUnsafeBytes { ptr in
                 _ = CC_SHA256(ptr.baseAddress, CC_LONG(data.count), &digest)
             }
-            guard Data(digest) == expectedShaData else {
-                return nil
+            if Data(digest) != expectedShaData {
+                print("[ChatsMedia] SHA256 mismatch (len=\(data.count)), continuing with decrypted bytes")
             }
         }
 

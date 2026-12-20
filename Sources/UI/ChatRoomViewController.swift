@@ -3164,7 +3164,7 @@ private final class MessageBubbleCell: UITableViewCell {
                 .replacingOccurrences(of: "Forwarded message\n", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message:", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message", with: "", options: [.caseInsensitive])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "↱↳↪↩⤷⤴⤵>»›•")))
 
             let header = NSMutableAttributedString()
             let att = NSTextAttachment()
