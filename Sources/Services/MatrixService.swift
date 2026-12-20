@@ -2155,7 +2155,9 @@ final class MatrixService {
                 let finalData: Data
                 if let fileDict = encryptedFileDict {
                     guard let decrypted = self?.decryptMatrixEncryptedFile(data: rawData, fileDict: fileDict) else {
-                        self?.lastMediaError = "Decrypt gagal len=\(rawData.count)"
+                        if let self = self, !self.lastMediaError.hasPrefix("Dec:") {
+                            self.lastMediaError = "Decrypt gagal len=\(rawData.count)"
+                        }
                         print("[ChatsMedia] Decrypt FAIL len=\(rawData.count) idx=\(index)")
                         attempt(index: index + 1)
                         return
@@ -2191,11 +2193,15 @@ final class MatrixService {
     private func decryptMatrixEncryptedFile(data: Data, fileDict: [AnyHashable: Any]) -> Data? {
         guard let keyObj = fileDict["key"] as? [AnyHashable: Any],
               let kStr = keyObj["k"] as? String,
-              let ivStr = fileDict["iv"] as? String,
-              let keyData = decodeUnpaddedBase64(kStr),
+              let ivStr = fileDict["iv"] as? String else {
+            lastMediaError = "Dec: key/iv nil"
+            return nil
+        }
+        guard let keyData = decodeUnpaddedBase64(kStr),
               let ivData = decodeUnpaddedBase64(ivStr),
               keyData.count == kCCKeySizeAES256,
               ivData.count == kCCBlockSizeAES128 else {
+            lastMediaError = "Dec: len k=\(kStr.count) iv=\(ivStr.count)"
             return nil
         }
 

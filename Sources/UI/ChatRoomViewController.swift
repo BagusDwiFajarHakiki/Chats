@@ -3158,13 +3158,26 @@ private final class MessageBubbleCell: UITableViewCell {
         let isForwarded = ((content["fi.mau.whatsapp.forwarded"] as? Bool) == true)
             || lowerBody.contains("forwarded message")
         if isForwarded {
-            let stripped = body
+            var stripped = body
                 .replacingOccurrences(of: "> Forwarded message\n", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message:\n", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message\n", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message:", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message", with: "", options: [.caseInsensitive])
-                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "↱↳↪↩⤷⤴⤵>»›•")))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            while let first = stripped.unicodeScalars.first {
+                let v = first.value
+                let isArrowOrSymbol = (v >= 0x2190 && v <= 0x21FF)
+                    || (v >= 0x27F0 && v <= 0x27FF)
+                    || (v >= 0x2900 && v <= 0x297F)
+                    || (v >= 0x2B00 && v <= 0x2BFF)
+                    || first == ">" || first == "»" || first == "›" || first == "•" || first == " " || first == "\n" || first == "\t"
+                if isArrowOrSymbol {
+                    stripped.unicodeScalars.removeFirst()
+                } else {
+                    break
+                }
+            }
 
             let header = NSMutableAttributedString()
             let att = NSTextAttachment()
