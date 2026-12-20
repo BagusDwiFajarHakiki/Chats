@@ -2881,9 +2881,13 @@ private final class MessageBubbleCell: UITableViewCell {
 
             let expectedId = event.eventId
             MatrixService.shared.loadImage(for: event) { [weak self] img in
-                guard let self = self, self.currentEventId == expectedId, let img = img else { return }
-                self.loadedImage = img
-                self.messageImageView.image = img
+                guard let self = self, self.currentEventId == expectedId else { return }
+                if let img = img {
+                    self.loadedImage = img
+                    self.messageImageView.image = img
+                } else {
+                    self.messageImageView.backgroundColor = UIColor(white: 0.92, alpha: 1)
+                }
             }
             return
         }
@@ -3139,9 +3143,6 @@ private final class MessageBubbleCell: UITableViewCell {
         let isForwarded = ((content["fi.mau.whatsapp.forwarded"] as? Bool) == true)
             || lowerBody.contains("forwarded message")
         if isForwarded {
-            noticeIconView.isHidden = false
-            noticeIconView.image = IconFactory.forward(size: 14, color: Theme.secondaryText)
-            noticeIconView.tintColor = Theme.secondaryText
             let stripped = body
                 .replacingOccurrences(of: "> Forwarded message\n", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message:\n", with: "", options: [.caseInsensitive])
@@ -3149,7 +3150,23 @@ private final class MessageBubbleCell: UITableViewCell {
                 .replacingOccurrences(of: "Forwarded message:", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message", with: "", options: [.caseInsensitive])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let header = NSMutableAttributedString()
+            let att = NSTextAttachment()
+            att.image = IconFactory.forward(size: 13, color: Theme.secondaryText)
+            att.bounds = CGRect(x: 0, y: -2, width: 13, height: 13)
+            header.append(NSAttributedString(attachment: att))
+            header.append(NSAttributedString(
+                string: " Forwarded\n",
+                attributes: [
+                    .font: UIFont.italicSystemFont(ofSize: max(11, Theme.currentFontScale.messageFontSize - 2)),
+                    .foregroundColor: Theme.secondaryText
+                ]
+            ))
             applyFormattedText(stripped.isEmpty ? " " : stripped)
+            let bodyAttr = messageLabel.attributedText ?? NSAttributedString(string: stripped)
+            header.append(bodyAttr)
+            messageLabel.attributedText = header
             return
         }
 

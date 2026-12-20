@@ -2137,8 +2137,13 @@ final class MatrixService {
             req.timeoutInterval = 10
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
-            URLSession.shared.dataTask(with: req) { [weak self] data, response, _ in
+            URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if let error = error {
+                    print("[ChatsMedia] HTTP err (\(index)): \(error.localizedDescription) url=\(url.path)")
+                } else if !(200..<300).contains(status) || data == nil || data?.isEmpty == true {
+                    print("[ChatsMedia] HTTP status=\(status) len=\(data?.count ?? 0) idx=\(index) url=\(url.path)")
+                }
                 guard (200..<300).contains(status), let rawData = data, !rawData.isEmpty else {
                     attempt(index: index + 1)
                     return
@@ -2147,6 +2152,7 @@ final class MatrixService {
                 let finalData: Data
                 if let fileDict = encryptedFileDict {
                     guard let decrypted = self?.decryptMatrixEncryptedFile(data: rawData, fileDict: fileDict) else {
+                        print("[ChatsMedia] Decrypt FAIL len=\(rawData.count) idx=\(index)")
                         attempt(index: index + 1)
                         return
                     }
