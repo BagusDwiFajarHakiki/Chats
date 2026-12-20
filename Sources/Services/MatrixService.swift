@@ -1308,7 +1308,7 @@ final class MatrixService {
 
         let hasPendingOutgoing = !(room.outgoingMessages() ?? []).isEmpty
         let isOutgoing = (resolvedSender != nil && myUserId != nil && resolvedSender?.lowercased() == myUserId?.lowercased())
-            || (hasPendingOutgoing && resolvedSender == nil)
+            || hasPendingOutgoing
         let isGroup = isGroupRoom(room)
         if isGroup && !loadedStateRooms.contains(room.roomId) {
             loadRoomMembersAndTitle(for: room)
