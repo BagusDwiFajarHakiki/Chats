@@ -2874,10 +2874,10 @@ private final class MessageBubbleCell: UITableViewCell {
             messageLabel.isHidden = true
 
             let expectedId = event.eventId
-            // Gunakan aggressive retry dengan exponential backoff
-            messageImageView.loadMediaWithRetry(from: event, maxRetries: 4, timeoutPerAttempt: 6.0) { [weak self] img in
-                guard let self = self, self.currentEventId == expectedId else { return }
+            MatrixService.shared.loadImage(for: event) { [weak self] img in
+                guard let self = self, self.currentEventId == expectedId, let img = img else { return }
                 self.loadedImage = img
+                self.messageImageView.image = img
             }
             return
         }
@@ -2920,10 +2920,11 @@ private final class MessageBubbleCell: UITableViewCell {
             imageHeightConstraint?.isActive = true
             imageWidthConstraint?.isActive = true
 
-            // Gunakan aggressive retry dengan exponential backoff
-            messageImageView.loadMediaWithRetry(from: event, maxRetries: 4, timeoutPerAttempt: 6.0) { [weak self] img in
-                guard let self = self, self.currentEventId == expectedId else { return }
+            let expectedId = event.eventId
+            MatrixService.shared.loadImage(for: event) { [weak self] img in
+                guard let self = self, self.currentEventId == expectedId, let img = img else { return }
                 self.loadedImage = img
+                self.messageImageView.image = img
             }
 
             if !ChatRoomMessageHelper.isImageFilename(body) {
@@ -3032,15 +3033,23 @@ private final class MessageBubbleCell: UITableViewCell {
         }
 
         if msgType == "m.file" {
-            FileMessageUIHandler.setupFileUI(
-                for: event,
-                body: body,
-                bubbleView: bubbleView,
-                textRowStack: textRowStack,
-                messageLabel: messageLabel,
-                noticeIconView: noticeIconView,
-                viewController: parentViewController ?? UIViewController()
-            )
+            let fileName = body.isEmpty ? "Berkas" : body
+            let ext = URL(fileURLWithPath: fileName).pathExtension.uppercased()
+            let typeLabel: String
+            switch ext {
+            case "PDF": typeLabel = "PDF"
+            case "DOC", "DOCX": typeLabel = "Word (\(ext))"
+            case "XLS", "XLSX", "CSV": typeLabel = "Excel (\(ext))"
+            case "PPT", "PPTX": typeLabel = "PPT (\(ext))"
+            case "ZIP", "RAR", "7Z": typeLabel = "Arsip (\(ext))"
+            case "TXT": typeLabel = "Teks (TXT)"
+            default: typeLabel = ext.isEmpty ? "Berkas" : ext
+            }
+            textRowStack.isHidden = false
+            messageLabel.isHidden = false
+            messageLabel.textColor = Theme.primaryText
+            messageLabel.font = UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize, weight: .medium)
+            messageLabel.text = "\(typeLabel) · \(fileName)"
             return
         }
 

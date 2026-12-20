@@ -1092,7 +1092,7 @@ final class MatrixService {
             }
         }
         if !summary.isDirect {
-            return true
+            return summary.membersCount.joined > 3
         }
         return summary.membersCount.joined > 3
     }
@@ -1693,7 +1693,37 @@ final class MatrixService {
             return
         }
 
-        if let directUserId = room.summary?.directUserId, !directUserId.isEmpty {
+        let myId = session?.myUserId
+        let directCandidateId: String? = {
+            if let direct = room.summary?.directUserId, !direct.isEmpty {
+                return direct
+            }
+            if let state = cachedRoomStates[room.roomId] {
+                let others = (state.members.joinedMembers ?? []).filter {
+                    guard let uid = $0.userId else { return false }
+                    return uid != myId && !isBridgeBotUserId(uid)
+                }
+                if others.count == 1 {
+                    return others[0].userId
+                }
+            }
+            return nil
+        }()
+
+        if let directUserId = directCandidateId, !directUserId.isEmpty {
+            if let state = cachedRoomStates[room.roomId],
+               let memberAvatar = state.members.member(withUserId: directUserId)?.avatarUrl,
+               !memberAvatar.isEmpty {
+                resolvedAvatarUrls[room.roomId] = memberAvatar
+                resolvedUserAvatarUrls[directUserId] = memberAvatar
+                downloadAvatar(from: memberAvatar, roomId: room.roomId, completion: completion)
+                return
+            }
+            if let resolvedUser = resolvedUserAvatarUrls[directUserId], !resolvedUser.isEmpty {
+                resolvedAvatarUrls[room.roomId] = resolvedUser
+                downloadAvatar(from: resolvedUser, roomId: room.roomId, completion: completion)
+                return
+            }
             // Cek cache pengguna dulu
             if let userAvatar = session?.user(withUserId: directUserId)?.avatarUrl, !userAvatar.isEmpty {
                 resolvedAvatarUrls[room.roomId] = userAvatar
