@@ -2125,6 +2125,8 @@ final class MatrixService {
 
         let candidateURLs = [
             "\(base)/_matrix/client/v1/media/download/\(encServer)/\(encMedia)?allow_redirect=true",
+            "\(base)/_matrix/client/v1/media/download/\(encServer)/\(encMedia)?allow_remote=true",
+            "\(base)/_matrix/client/v1/media/thumbnail/\(encServer)/\(encMedia)?width=600&height=600&method=scale&allow_redirect=true",
             "\(base)/_matrix/media/v3/download/\(encServer)/\(encMedia)?allow_remote=true",
             "\(base)/_matrix/media/r0/download/\(encServer)/\(encMedia)?allow_remote=true"
         ]
