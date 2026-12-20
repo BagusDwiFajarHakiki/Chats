@@ -974,6 +974,12 @@ final class ChatRoomViewController: UIViewController {
             (event.eventId != nil && $0.eventId == event.eventId) ||
             (incomingTxId != nil && $0.eventId == incomingTxId)
         }) {
+            let existing = events[existingIdx]
+            let existingIsDecrypted = existing.eventType != .roomEncrypted || existing.clear != nil
+            let incomingIsUndecrypted = event.eventType == .roomEncrypted && event.clear == nil
+            if existingIsDecrypted && incomingIsUndecrypted {
+                return
+            }
             events[existingIdx] = event
             if let id = event.eventId {
                 eventIds.insert(id)
@@ -3131,12 +3137,16 @@ private final class MessageBubbleCell: UITableViewCell {
         }
 
         let isForwarded = ((content["fi.mau.whatsapp.forwarded"] as? Bool) == true)
-            || lowerBody.hasPrefix("forwarded message")
+            || lowerBody.contains("forwarded message")
         if isForwarded {
             noticeIconView.isHidden = false
             noticeIconView.image = IconFactory.forward(size: 14, color: Theme.secondaryText)
             noticeIconView.tintColor = Theme.secondaryText
-            let stripped = body.replacingOccurrences(of: "Forwarded message\n", with: "", options: [.caseInsensitive])
+            let stripped = body
+                .replacingOccurrences(of: "> Forwarded message\n", with: "", options: [.caseInsensitive])
+                .replacingOccurrences(of: "Forwarded message:\n", with: "", options: [.caseInsensitive])
+                .replacingOccurrences(of: "Forwarded message\n", with: "", options: [.caseInsensitive])
+                .replacingOccurrences(of: "Forwarded message:", with: "", options: [.caseInsensitive])
                 .replacingOccurrences(of: "Forwarded message", with: "", options: [.caseInsensitive])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             applyFormattedText(stripped.isEmpty ? " " : stripped)
