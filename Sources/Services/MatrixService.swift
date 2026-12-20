@@ -2250,8 +2250,8 @@ final class MatrixService {
 
         if let expectedShaData {
             var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-            output.withUnsafeBytes { ptr in
-                _ = CC_SHA256(ptr.baseAddress, CC_LONG(output.count), &digest)
+            data.withUnsafeBytes { ptr in
+                _ = CC_SHA256(ptr.baseAddress, CC_LONG(data.count), &digest)
             }
             guard Data(digest) == expectedShaData else {
                 return nil
