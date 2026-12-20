@@ -140,11 +140,12 @@ enum FloeDecryptor {
         }
         defer { CCCryptorRelease(cryptorRef) }
 
-        var output = Data(count: data.count + kCCBlockSizeAES128)
+        let outputCapacity = data.count + kCCBlockSizeAES128
+        var output = Data(count: outputCapacity)
         var outLen: size_t = 0
         let updateStatus = output.withUnsafeMutableBytes { outPtr in
             data.withUnsafeBytes { inPtr in
-                CCCryptorUpdate(cryptorRef, inPtr.baseAddress, data.count, outPtr.baseAddress, output.count, &outLen)
+                CCCryptorUpdate(cryptorRef, inPtr.baseAddress, data.count, outPtr.baseAddress, outputCapacity, &outLen)
             }
         }
         guard updateStatus == kCCSuccess else { return nil }
