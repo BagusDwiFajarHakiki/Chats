@@ -3036,21 +3036,44 @@ private final class MessageBubbleCell: UITableViewCell {
             let rawName = !contentFilename.isEmpty ? contentFilename : body
             let fileName = rawName.isEmpty ? "Berkas" : rawName
             let ext = URL(fileURLWithPath: fileName).pathExtension.uppercased()
-            let typeLabel: String
-            switch ext {
-            case "PDF": typeLabel = "PDF"
-            case "DOC", "DOCX": typeLabel = "Word (\(ext))"
-            case "XLS", "XLSX", "CSV": typeLabel = "Excel (\(ext))"
-            case "PPT", "PPTX": typeLabel = "PPT (\(ext))"
-            case "ZIP", "RAR", "7Z": typeLabel = "Arsip (\(ext))"
-            case "TXT": typeLabel = "Teks (TXT)"
-            default: typeLabel = ext
+            let sizeBytes = (info?["size"] as? Int64) ?? Int64((info?["size"] as? Int) ?? 0)
+            let sizeText: String
+            if sizeBytes >= 1_048_576 {
+                sizeText = String(format: "%.1f MB", Double(sizeBytes) / 1_048_576.0).replacingOccurrences(of: ".0 ", with: " ")
+            } else if sizeBytes >= 1024 {
+                sizeText = "\(max(1, sizeBytes / 1024)) KB"
+            } else if sizeBytes > 0 {
+                sizeText = "\(sizeBytes) B"
+            } else {
+                sizeText = ""
             }
+            let metaParts = [ext.isEmpty ? "FILE" : ext, sizeText].filter { !$0.isEmpty }
+            let metaLine = metaParts.joined(separator: " · ")
+
+            noticeIconView.isHidden = false
+            noticeIconView.image = IconFactory.document(size: 18, color: Theme.secondaryText)
+            noticeIconView.tintColor = Theme.secondaryText
+
+            let titleAttr = NSAttributedString(
+                string: fileName,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize, weight: .medium),
+                    .foregroundColor: Theme.primaryText
+                ]
+            )
+            let subAttr = NSAttributedString(
+                string: "\n\(metaLine)",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: max(11, Theme.currentFontScale.messageFontSize - 3), weight: .regular),
+                    .foregroundColor: Theme.secondaryText
+                ]
+            )
+            let combined = NSMutableAttributedString(attributedString: titleAttr)
+            if !metaLine.isEmpty { combined.append(subAttr) }
+
             textRowStack.isHidden = false
             messageLabel.isHidden = false
-            messageLabel.textColor = Theme.primaryText
-            messageLabel.font = UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize, weight: .medium)
-            messageLabel.text = typeLabel.isEmpty ? fileName : "\(typeLabel) · \(fileName)"
+            messageLabel.attributedText = combined
             return
         }
 
@@ -3071,6 +3094,55 @@ private final class MessageBubbleCell: UITableViewCell {
         }
 
         let lowerBody = body.lowercased()
+        let isCallText = lowerBody.contains("incoming call") || lowerBody.contains("missed call") || lowerBody.contains("voice call") || lowerBody.contains("video call")
+        if isCallText {
+            let isVideo = lowerBody.contains("video call")
+            let title = isVideo ? "Video call" : "Voice call"
+            let subtitle: String
+            if lowerBody.contains("missed") {
+                subtitle = "Missed call"
+            } else if lowerBody.contains("another device") {
+                subtitle = "Answered on another device"
+            } else if lowerBody.contains("whatsapp app") || lowerBody.contains("incoming") {
+                subtitle = "Incoming call"
+            } else {
+                subtitle = body
+            }
+            noticeIconView.isHidden = false
+            noticeIconView.image = isVideo ? IconFactory.video(size: 16, color: Theme.secondaryText) : IconFactory.phone(size: 16, color: Theme.secondaryText)
+            noticeIconView.tintColor = Theme.secondaryText
+
+            let combined = NSMutableAttributedString(
+                string: title,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize, weight: .medium),
+                    .foregroundColor: Theme.primaryText
+                ]
+            )
+            combined.append(NSAttributedString(
+                string: "\n\(subtitle)",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: max(11, Theme.currentFontScale.messageFontSize - 3), weight: .regular),
+                    .foregroundColor: Theme.secondaryText
+                ]
+            ))
+            messageLabel.attributedText = combined
+            return
+        }
+
+        let isForwarded = ((content["fi.mau.whatsapp.forwarded"] as? Bool) == true)
+            || lowerBody.hasPrefix("forwarded message")
+        if isForwarded {
+            noticeIconView.isHidden = false
+            noticeIconView.image = IconFactory.forward(size: 14, color: Theme.secondaryText)
+            noticeIconView.tintColor = Theme.secondaryText
+            let stripped = body.replacingOccurrences(of: "Forwarded message\n", with: "", options: [.caseInsensitive])
+                .replacingOccurrences(of: "Forwarded message", with: "", options: [.caseInsensitive])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            applyFormattedText(stripped.isEmpty ? " " : stripped)
+            return
+        }
+
         let looksLikeWhatsappMediaError = (lowerBody.contains("whatsapp.com") && (lowerBody.contains("media") || lowerBody.contains("unduh") || lowerBody.contains("download")))
             || lowerBody.contains("faq.whatsapp.com")
         if looksLikeWhatsappMediaError {

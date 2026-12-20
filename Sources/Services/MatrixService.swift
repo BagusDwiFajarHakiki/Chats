@@ -1710,6 +1710,10 @@ final class MatrixService {
             return nil
         }()
 
+        if directCandidateId == nil {
+            loadRoomMembersAndTitle(for: room)
+        }
+
         if let directUserId = directCandidateId, !directUserId.isEmpty {
             if let state = cachedRoomStates[room.roomId],
                let memberAvatar = state.members.member(withUserId: directUserId)?.avatarUrl,

@@ -670,6 +670,36 @@ enum IconFactory {
         }
     }
 
+    static func document(size: CGFloat = 18, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setFillColor(color.cgColor)
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.2, y: h * 0.1))
+            path.addLine(to: CGPoint(x: w * 0.62, y: h * 0.1))
+            path.addLine(to: CGPoint(x: w * 0.82, y: h * 0.3))
+            path.addLine(to: CGPoint(x: w * 0.82, y: h * 0.9))
+            path.addLine(to: CGPoint(x: w * 0.2, y: h * 0.9))
+            path.close()
+            path.fill()
+        }
+    }
+
+    static func phone(size: CGFloat = 16, color: UIColor = Theme.secondaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.16)
+            ctx.setLineCap(.round)
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.26, y: h * 0.28))
+            path.addQuadCurve(to: CGPoint(x: w * 0.72, y: h * 0.74), controlPoint: CGPoint(x: w * 0.32, y: h * 0.68))
+            path.stroke()
+        }
+    }
+
     private static func render(size: CGFloat, color: UIColor, draw: (CGContext, CGRect) -> Void) -> UIImage {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
         let img = renderer.image { context in
