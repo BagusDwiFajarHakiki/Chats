@@ -2141,10 +2141,14 @@ final class MatrixService {
             URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if let error = error {
-                    self?.lastMediaError = "HTTP err(\(index)): \(error.localizedDescription)"
+                    if let self = self, !self.lastMediaError.hasPrefix("FLOE:") && !self.lastMediaError.hasPrefix("Dec:") {
+                        self.lastMediaError = "HTTP err(\(index)): \(error.localizedDescription)"
+                    }
                     print("[ChatsMedia] HTTP err (\(index)): \(error.localizedDescription) url=\(url.path)")
                 } else if !(200..<300).contains(status) || data == nil || data?.isEmpty == true {
-                    self?.lastMediaError = "HTTP \(status) len=\(data?.count ?? 0) idx=\(index)"
+                    if let self = self, !self.lastMediaError.hasPrefix("FLOE:") && !self.lastMediaError.hasPrefix("Dec:") {
+                        self.lastMediaError = "HTTP \(status) len=\(data?.count ?? 0) idx=\(index)"
+                    }
                     print("[ChatsMedia] HTTP status=\(status) len=\(data?.count ?? 0) idx=\(index) url=\(url.path)")
                 }
                 guard (200..<300).contains(status), let rawData = data, !rawData.isEmpty else {
@@ -2155,11 +2159,11 @@ final class MatrixService {
                 let finalData: Data
                 if let fileDict = encryptedFileDict {
                     guard let decrypted = self?.decryptMatrixEncryptedFile(data: rawData, fileDict: fileDict) else {
-                        if let self = self, !self.lastMediaError.hasPrefix("Dec:") {
+                        if let self = self, !self.lastMediaError.hasPrefix("FLOE:") && !self.lastMediaError.hasPrefix("Dec:") {
                             self.lastMediaError = "Decrypt gagal len=\(rawData.count)"
                         }
                         print("[ChatsMedia] Decrypt FAIL len=\(rawData.count) idx=\(index)")
-                        attempt(index: index + 1)
+                        completion(nil)
                         return
                     }
                     finalData = decrypted
