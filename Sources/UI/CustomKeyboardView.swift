@@ -13,6 +13,8 @@ final class CustomKeyboardView: UIView {
     var onReturn: (() -> Void)?
     var onShortcutBack: (() -> Void)?
     var onShortcutSettings: (() -> Void)?
+    var onScrollUp: (() -> Void)?
+    var onScrollDown: (() -> Void)?
     var onToggleMode: ((LayoutMode) -> Void)?
 
     private var mode: LayoutMode
@@ -86,6 +88,10 @@ final class CustomKeyboardView: UIView {
         addSubview(shortcutBar)
         addSubview(keysContainer)
 
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleKeyboardPan(_:)))
+        pan.cancelsTouchesInView = false
+        addGestureRecognizer(pan)
+
         NSLayoutConstraint.activate([
             shortcutBar.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             shortcutBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
@@ -101,6 +107,18 @@ final class CustomKeyboardView: UIView {
         buildShortcutBar()
     }
 
+    @objc private func handleKeyboardPan(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .changed else { return }
+        let dy = gesture.translation(in: self).y
+        if dy < -18 {
+            gesture.setTranslation(.zero, in: self)
+            onScrollDown?()
+        } else if dy > 18 {
+            gesture.setTranslation(.zero, in: self)
+            onScrollUp?()
+        }
+    }
+
     private func buildShortcutBar() {
         shortcutBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
@@ -113,17 +131,11 @@ final class CustomKeyboardView: UIView {
             self.setMode(self.mode == .t9 ? .qwerty : .t9)
             self.buildShortcutBar()
         }
-        let symTitle = (mode == .symbols) ? "ABC" : "123"
-        let symBtn = makeShortcutButton(title: symTitle) { [weak self] in
-            guard let self = self else { return }
-            self.setMode(self.mode == .symbols ? .qwerty : .symbols)
-            self.buildShortcutBar()
-        }
-        let settingsBtn = makeShortcutButton(title: "Set") { [weak self] in
+        let settingsBtn = makeShortcutButton(title: "⚙") { [weak self] in
             self?.onShortcutSettings?()
         }
 
-        [backBtn, modeBtn, symBtn, settingsBtn].forEach { shortcutBar.addArrangedSubview($0) }
+        [backBtn, modeBtn, settingsBtn].forEach { shortcutBar.addArrangedSubview($0) }
     }
 
     private func makeShortcutButton(title: String, action: @escaping () -> Void) -> UIButton {
@@ -272,6 +284,11 @@ final class CustomKeyboardView: UIView {
         stack.spacing = 4
         stack.distribution = .fillProportionally
 
+        let symTitle = (mode == .symbols) ? "ABC" : "123"
+        let sym = makeSpecialKey(title: symTitle, widthMultiplier: 1.0) { [weak self] in
+            guard let self = self else { return }
+            self.setMode(self.mode == .symbols ? .qwerty : .symbols)
+        }
         let space = makeKey(title: "Spasi", fontSize: 13) { [weak self] in
             self?.onInsertText?(" ")
         }
@@ -284,12 +301,14 @@ final class CustomKeyboardView: UIView {
         send.backgroundColor = Theme.waTealGreen
         send.setTitleColor(.white, for: .normal)
 
+        stack.addArrangedSubview(sym)
         stack.addArrangedSubview(space)
         stack.addArrangedSubview(dot)
         stack.addArrangedSubview(send)
 
-        space.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.58).isActive = true
-        dot.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.14).isActive = true
+        sym.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.16).isActive = true
+        space.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.44).isActive = true
+        dot.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.12).isActive = true
         return stack
     }
 

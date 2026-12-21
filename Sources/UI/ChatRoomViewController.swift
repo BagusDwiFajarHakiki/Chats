@@ -612,6 +612,17 @@ final class ChatRoomViewController: UIViewController {
                 guard let self = self else { return }
                 self.navigationController?.pushViewController(SettingsViewController(), animated: true)
             }
+            customKB.onScrollUp = { [weak self] in
+                guard let self = self else { return }
+                let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 180)
+                self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            }
+            customKB.onScrollDown = { [weak self] in
+                guard let self = self else { return }
+                let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
+                let nextY = min(maxY, self.tableView.contentOffset.y + 180)
+                self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            }
             customKB.onToggleMode = { newMode in
                 Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
             }
@@ -3058,9 +3069,28 @@ private final class MessageBubbleCell: UITableViewCell {
 
             let expectedId = event.eventId
             MatrixService.shared.loadImage(for: event) { [weak self] img in
-                guard let self = self, self.currentEventId == expectedId, let img = img else { return }
-                self.loadedImage = img
-                self.messageImageView.image = img
+                guard let self = self, self.currentEventId == expectedId else { return }
+                if let img = img {
+                    self.loadedImage = img
+                    self.messageImageView.image = img
+                } else {
+                    self.messageImageView.isHidden = true
+                    self.imageHeightConstraint?.constant = 0
+                    self.imageWidthConstraint?.constant = 0
+                    self.imageHeightConstraint?.isActive = false
+                    self.imageWidthConstraint?.isActive = false
+                    self.noticeIconView.isHidden = false
+                    self.noticeIconView.image = IconFactory.video(size: 15, color: Theme.secondaryText)
+                    self.noticeIconView.tintColor = Theme.secondaryText
+                    self.textRowStack.isHidden = false
+                    self.messageLabel.isHidden = false
+                    self.messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                    self.messageLabel.textColor = Theme.secondaryText
+                    let durMs = (info?["duration"] as? Int) ?? 0
+                    let secs = max(1, durMs / 1000)
+                    let durStr = durMs > 0 ? String(format: " · %d:%02d", secs / 60, secs % 60) : ""
+                    self.messageLabel.text = "Video\(durStr)"
+                }
             }
 
             if isViewOnce && viewOnceOpened {

@@ -22,12 +22,23 @@ final class ChatListViewController: UIViewController {
     private var isTableEditing = false
     private var lastAppliedThemeDark: Bool?
 
+    override var prefersStatusBarHidden: Bool { return true }
+
+    private let customStatusBar = CustomStatusBarView(title: "Chats")
+
     override func viewDidLoad() {
         super.viewDidLoad()
         setupNavigationBar()
         setupSearchBar()
         setupVerificationBanner()
         setupTableView()
+        customStatusBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(customStatusBar)
+        NSLayoutConstraint.activate([
+            customStatusBar.topAnchor.constraint(equalTo: view.topAnchor),
+            customStatusBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            customStatusBar.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
         registerNotifications()
         applyTheme()
         reloadRooms()
