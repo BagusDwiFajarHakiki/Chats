@@ -37,6 +37,14 @@ final class CustomKeyboardView: UIView {
     private let keysContainer = UIStackView()
 
     // T9 multi-tap state
+    private let qwertySymbolHints: [String: String] = [
+        "q": "1", "w": "2", "e": "3", "r": "4", "t": "5",
+        "y": "6", "u": "7", "i": "8", "o": "9", "p": "0",
+        "a": "@", "s": "#", "d": "=", "f": "-", "g": "&",
+        "h": "_", "j": "+", "k": "(", "l": ")",
+        "z": "*", "x": "\"", "c": "'", "v": ":", "b": ";",
+        "n": "!", "m": "?"
+    ]
     private var lastT9Key: String?
     private var lastT9Index = 0
     private var lastT9Time: TimeInterval = 0
@@ -343,16 +351,19 @@ final class CustomKeyboardView: UIView {
     }
 
     private func rebuildKeys() {
-        keysContainer.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        switch mode {
-        case .qwerty:
-            buildQwertyRows()
-        case .t9:
-            buildT9Rows()
-        case .symbols:
-            buildSymbolRows()
-        case .emoji:
-            buildEmojiRows()
+        UIView.performWithoutAnimation {
+            keysContainer.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            switch mode {
+            case .qwerty:
+                buildQwertyRows()
+            case .t9:
+                buildT9Rows()
+            case .symbols:
+                buildSymbolRows()
+            case .emoji:
+                buildEmojiRows()
+            }
+            keysContainer.layoutIfNeeded()
         }
     }
 
@@ -409,6 +420,39 @@ final class CustomKeyboardView: UIView {
         keysContainer.addArrangedSubview(scroll)
     }
 
+    @objc private func handleQwertySymbolLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard let btn = gesture.view as? UIButton,
+              let key = btn.accessibilityIdentifier,
+              let symbol = qwertySymbolHints[key] else { return }
+        if gesture.state == .began {
+            t9PopupChars = [symbol]
+            t9PopupIndex = 0
+            t9PopupBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            let lbl = UILabel()
+            lbl.text = symbol
+            lbl.textAlignment = .center
+            lbl.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            lbl.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            lbl.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            lbl.layer.cornerRadius = 16
+            lbl.clipsToBounds = true
+            lbl.backgroundColor = Theme.waTealGreen
+            lbl.textColor = .white
+            t9PopupBar.addArrangedSubview(lbl)
+            t9PopupContainer.backgroundColor = Theme.inputBackground
+            t9PopupContainer.isHidden = false
+            bringSubviewToFront(t9PopupContainer)
+        } else if gesture.state == .ended {
+            t9PopupContainer.isHidden = true
+            onInsertText?(symbol)
+            t9PopupChars = []
+        } else if gesture.state == .cancelled || gesture.state == .failed {
+            t9PopupContainer.isHidden = true
+            t9PopupChars = []
+        }
+    }
+
     private func buildQwertyRows() {
         let rows = [
             ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
@@ -431,14 +475,32 @@ final class CustomKeyboardView: UIView {
             }
             for ch in row {
                 let display = isShifted ? ch.uppercased() : ch
-                stack.addArrangedSubview(makeKey(title: display) { [weak self] in
-                    guard let self = self else { return }
+                let keyBtn = makeKey(title: display) { [weak self] in
+                    guard let self = self, !self.isPanningScroll else { return }
                     self.onInsertText?(display)
                     if self.isShifted {
                         self.isShifted = false
                         self.rebuildKeys()
                     }
-                })
+                }
+                keyBtn.accessibilityIdentifier = ch
+                if let hint = qwertySymbolHints[ch] {
+                    let hintLbl = UILabel()
+                    hintLbl.text = hint
+                    hintLbl.font = UIFont.systemFont(ofSize: 8.5, weight: .medium)
+                    hintLbl.textColor = Theme.isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.42, alpha: 1)
+                    hintLbl.translatesAutoresizingMaskIntoConstraints = false
+                    hintLbl.isUserInteractionEnabled = false
+                    keyBtn.addSubview(hintLbl)
+                    NSLayoutConstraint.activate([
+                        hintLbl.topAnchor.constraint(equalTo: keyBtn.topAnchor, constant: 2),
+                        hintLbl.trailingAnchor.constraint(equalTo: keyBtn.trailingAnchor, constant: -3)
+                    ])
+                    let symLP = UILongPressGestureRecognizer(target: self, action: #selector(handleQwertySymbolLongPress(_:)))
+                    symLP.minimumPressDuration = 0.32
+                    keyBtn.addGestureRecognizer(symLP)
+                }
+                stack.addArrangedSubview(keyBtn)
             }
             if idx == 2 {
                 let del = makeSpecialKey(title: "⌫", widthMultiplier: 1.2) { [weak self] in
@@ -574,18 +636,32 @@ final class CustomKeyboardView: UIView {
             guard let self = self else { return }
             self.setMode(self.mode == .symbols ? .qwerty : .symbols)
         }
-        let emojiBtn = makeSpecialKey(title: "", widthMultiplier: 1.0) { [weak self] in
-            self?.setMode(.emoji)
-        }
         let emojiColor: UIColor = Theme.isDark ? .white : .black
-        emojiBtn.setImage(IconFactory.smiley(size: 17, color: emojiColor).withRenderingMode(.alwaysOriginal), for: .normal)
+        let emojiBtn = makeSpecialKey(title: ",", widthMultiplier: 1.0) { [weak self] in
+            guard let self = self, !self.isPanningScroll else { return }
+            self.onInsertText?(",")
+        }
+        emojiBtn.titleLabel?.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        let hintColor: UIColor = Theme.isDark ? UIColor(white: 0.78, alpha: 1) : UIColor(white: 0.35, alpha: 1)
+        let smileyHint = UIImageView(image: IconFactory.smiley(size: 10, color: hintColor).withRenderingMode(.alwaysOriginal))
+        smileyHint.translatesAutoresizingMaskIntoConstraints = false
+        smileyHint.isUserInteractionEnabled = false
+        emojiBtn.addSubview(smileyHint)
+        NSLayoutConstraint.activate([
+            smileyHint.topAnchor.constraint(equalTo: emojiBtn.topAnchor, constant: 2),
+            smileyHint.trailingAnchor.constraint(equalTo: emojiBtn.trailingAnchor, constant: -3)
+        ])
+        let emojiLP = UILongPressGestureRecognizer(target: self, action: #selector(handleEmojiLongPress(_:)))
+        emojiLP.minimumPressDuration = 0.35
+        emojiBtn.addGestureRecognizer(emojiLP)
+
         let space = makeKey(title: "Spasi", fontSize: 13) { [weak self] in
             guard let self = self, !self.isPanningScroll else { return }
             self.onInsertText?(" ")
         }
-        let dot = makeKey(title: ",", fontSize: 17) { [weak self] in
+        let dot = makeKey(title: ".", fontSize: 17) { [weak self] in
             guard let self = self, !self.isPanningScroll else { return }
-            self.onInsertText?(",")
+            self.onInsertText?(".")
         }
         let send = makeSpecialKey(title: "Kirim", widthMultiplier: 1.0) { [weak self] in
             guard let self = self, self.hasTextInComposer else { return }

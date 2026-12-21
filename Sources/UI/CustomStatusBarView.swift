@@ -186,8 +186,8 @@ private final class CircularBatteryView: UIView {
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let center = CGPoint(x: rect.midX, y: rect.midY)
-        let radius = min(rect.width, rect.height) / 2 - 1.2
-        let lineWidth: CGFloat = 1.8
+        let radius = min(rect.width, rect.height) / 2 - 1.4
+        let lineWidth: CGFloat = 2.3
 
         ctx.setStrokeColor(baseColor.withAlphaComponent(0.28).cgColor)
         ctx.setLineWidth(lineWidth)
@@ -231,7 +231,7 @@ private final class CircularBatteryView: UIView {
         } else {
             let pct = "\(Int(round(level * 100)))"
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.boldSystemFont(ofSize: 5.8),
+                .font: UIFont.boldSystemFont(ofSize: 6.5),
                 .foregroundColor: ringColor
             ]
             let str = NSAttributedString(string: pct, attributes: attrs)

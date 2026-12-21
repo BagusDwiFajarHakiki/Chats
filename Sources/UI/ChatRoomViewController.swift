@@ -852,7 +852,7 @@ final class ChatRoomViewController: UIViewController {
         view.addSubview(floatingDateContainer)
 
         NSLayoutConstraint.activate([
-            floatingDateContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            floatingDateContainer.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
             floatingDateContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             floatingDateContainer.heightAnchor.constraint(equalToConstant: 24),
 
@@ -3622,27 +3622,32 @@ private final class MessageBubbleCell: UITableViewCell {
         reactionsStack.isHidden = false
         for item in reactions.prefix(6) {
             let btn = UIButton(type: .system)
-            btn.setTitle("\(item.reaction) \(item.count)", for: .normal)
-            // Setup emoji font untuk reaction pill
+            let showCount = item.count > 1
+            let titleText = showCount ? "\(item.reaction) \(item.count)" : item.reaction
+            btn.setTitle(titleText, for: .normal)
             if #available(iOS 13.0, *) {
-                // Create attributed string dengan emoji font untuk bagian reaction
-                let attrString = NSMutableAttributedString(string: "\(item.reaction) \(item.count)")
+                let attrString = NSMutableAttributedString(string: titleText)
                 attrString.setAttributes(
-                    [NSAttributedString.Key.font: EmojiFixHelper.emojiFont(size: 12)],
-                    range: NSRange(location: 0, length: 1) // Hanya emoji character
+                    [NSAttributedString.Key.font: EmojiFixHelper.emojiFont(size: showCount ? 12 : 14)],
+                    range: NSRange(location: 0, length: (item.reaction as NSString).length)
                 )
                 btn.setAttributedTitle(attrString, for: .normal)
             } else {
-                // iOS 12: gunakan simple font setup tanpa attributed string
-                btn.titleLabel?.font = UIFont.systemFont(ofSize: 12)
+                btn.titleLabel?.font = UIFont.systemFont(ofSize: showCount ? 12 : 14)
             }
             let activeTextColor = Theme.isDark ? UIColor.white : Theme.waHeaderGreen
             btn.setTitleColor(item.myUserHasReacted ? activeTextColor : Theme.primaryText, for: .normal)
             btn.backgroundColor = item.myUserHasReacted ? Theme.waOutgoingBubble : Theme.cardBackground
-            btn.layer.cornerRadius = 11
+            btn.layer.cornerRadius = showCount ? 11 : 12
             btn.layer.borderWidth = 0.5
             btn.layer.borderColor = Theme.separatorColor.cgColor
-            btn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
+            btn.contentEdgeInsets = showCount
+                ? UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
+                : UIEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
+            if !showCount {
+                btn.widthAnchor.constraint(equalToConstant: 24).isActive = true
+                btn.heightAnchor.constraint(equalToConstant: 24).isActive = true
+            }
             btn.accessibilityLabel = item.reaction
             btn.addTarget(self, action: #selector(handleReactionPillTap(_:)), for: .touchUpInside)
             reactionsStack.addArrangedSubview(btn)
