@@ -477,14 +477,20 @@ final class ChatRoomViewController: UIViewController {
         reactionBar.layer.shadowColor = UIColor.black.cgColor
         reactionBar.layer.shadowOpacity = 0.16
         reactionBar.layer.shadowOffset = CGSize(width: 0, height: 4)
+        reactionBar.layer.cornerRadius = 20
         reactionBar.layer.shadowRadius = 10
         reactionBar.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = UIStackView()
-        stack.axis = .horizontal
-        stack.spacing = 6
-        stack.distribution = .fillEqually
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        let mainStack = UIStackView()
+        mainStack.axis = .vertical
+        mainStack.spacing = 4
+        mainStack.distribution = .fillEqually
+        mainStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let emojiRow = UIStackView()
+        emojiRow.axis = .horizontal
+        emojiRow.spacing = 4
+        emojiRow.distribution = .fillEqually
 
         for emoji in Self.quickReactions {
             let btn = UIButton(type: .system)
@@ -492,28 +498,36 @@ final class ChatRoomViewController: UIViewController {
             EmojiFixHelper.setupEmojiButton(btn, fontSize: 22)
             btn.accessibilityLabel = emoji
             btn.addTarget(self, action: #selector(handleFloatingEmojiTap(_:)), for: .touchUpInside)
-            stack.addArrangedSubview(btn)
+            emojiRow.addArrangedSubview(btn)
         }
+
+        let actionsRow = UIStackView()
+        actionsRow.axis = .horizontal
+        actionsRow.spacing = 12
+        actionsRow.distribution = .fillEqually
 
         let editBtn = UIButton(type: .system)
         editBtn.setImage(IconFactory.editPencil(size: 18, color: Theme.waTealGreen), for: .normal)
         editBtn.tintColor = Theme.waTealGreen
         editBtn.addTarget(self, action: #selector(handleContextualEdit), for: .touchUpInside)
-        stack.addArrangedSubview(editBtn)
+        actionsRow.addArrangedSubview(editBtn)
 
         let forwardBtn = UIButton(type: .system)
         forwardBtn.setImage(IconFactory.forward(size: 18, color: Theme.waTealGreen), for: .normal)
         forwardBtn.tintColor = Theme.waTealGreen
         forwardBtn.addTarget(self, action: #selector(handleContextualForward), for: .touchUpInside)
-        stack.addArrangedSubview(forwardBtn)
+        actionsRow.addArrangedSubview(forwardBtn)
 
         let deleteBtn = UIButton(type: .system)
         deleteBtn.setImage(IconFactory.trash(size: 18, color: UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)), for: .normal)
         deleteBtn.tintColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
         deleteBtn.addTarget(self, action: #selector(handleContextualDelete), for: .touchUpInside)
-        stack.addArrangedSubview(deleteBtn)
+        actionsRow.addArrangedSubview(deleteBtn)
 
-        reactionBar.addSubview(stack)
+        mainStack.addArrangedSubview(emojiRow)
+        mainStack.addArrangedSubview(actionsRow)
+
+        reactionBar.addSubview(mainStack)
         reactionOverlay.addSubview(reactionBar)
         view.addSubview(reactionOverlay)
 
@@ -531,12 +545,12 @@ final class ChatRoomViewController: UIViewController {
             reactionBackdropView.leadingAnchor.constraint(equalTo: reactionOverlay.leadingAnchor),
             reactionBackdropView.trailingAnchor.constraint(equalTo: reactionOverlay.trailingAnchor),
 
-            stack.topAnchor.constraint(equalTo: reactionBar.topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: reactionBar.bottomAnchor, constant: -6),
-            stack.leadingAnchor.constraint(equalTo: reactionBar.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: reactionBar.trailingAnchor, constant: -12),
+            mainStack.topAnchor.constraint(equalTo: reactionBar.topAnchor, constant: 6),
+            mainStack.bottomAnchor.constraint(equalTo: reactionBar.bottomAnchor, constant: -6),
+            mainStack.leadingAnchor.constraint(equalTo: reactionBar.leadingAnchor, constant: 12),
+            mainStack.trailingAnchor.constraint(equalTo: reactionBar.trailingAnchor, constant: -12),
             topConstraint,
-            reactionBar.heightAnchor.constraint(equalToConstant: 48),
+            reactionBar.heightAnchor.constraint(equalToConstant: 84),
             reactionBar.widthAnchor.constraint(equalToConstant: 268),
             reactionBar.centerXAnchor.constraint(equalTo: reactionOverlay.centerXAnchor)
         ])
@@ -603,7 +617,7 @@ final class ChatRoomViewController: UIViewController {
     }
 
     @objc private func handleChatAreaTap() {
-        if textView.isFirstResponder {
+        if Theme.keyboardMode == .system && textView.isFirstResponder {
             view.endEditing(true)
         }
     }

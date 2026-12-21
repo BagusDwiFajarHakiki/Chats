@@ -1,6 +1,7 @@
 import UIKit
 
 final class CustomStatusBarView: UIView {
+    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .extraLight))
     private let titleLabel = UILabel()
     private let timeLabel = UILabel()
     private let wifiView = WifiIconView()
@@ -36,6 +37,7 @@ final class CustomStatusBarView: UIView {
 
     func applyTheme() {
         backgroundColor = .clear
+        blurView.effect = UIBlurEffect(style: Theme.isDark ? .dark : .extraLight)
         let fg: UIColor = Theme.isDark ? .white : Theme.primaryText
         titleLabel.textColor = fg
         timeLabel.textColor = fg
@@ -60,13 +62,21 @@ final class CustomStatusBarView: UIView {
         wifiView.translatesAutoresizingMaskIntoConstraints = false
         batteryView.translatesAutoresizingMaskIntoConstraints = false
 
+        addSubview(blurView)
         addSubview(titleLabel)
         addSubview(timeLabel)
         addSubview(wifiView)
         addSubview(batteryView)
 
+        blurView.translatesAutoresizingMaskIntoConstraints = false
+
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 22),
+
+            blurView.topAnchor.constraint(equalTo: topAnchor),
+            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
 
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -82,8 +92,8 @@ final class CustomStatusBarView: UIView {
 
             wifiView.trailingAnchor.constraint(equalTo: batteryView.leadingAnchor, constant: -6),
             wifiView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            wifiView.widthAnchor.constraint(equalToConstant: 15),
-            wifiView.heightAnchor.constraint(equalToConstant: 12)
+            wifiView.widthAnchor.constraint(equalToConstant: 14),
+            wifiView.heightAnchor.constraint(equalToConstant: 14)
         ])
 
         applyTheme()
@@ -135,11 +145,11 @@ private final class WifiIconView: UIView {
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         // Solid iPod/iOS filled Wi-Fi fan wedge
-        let origin = CGPoint(x: rect.midX, y: rect.maxY - 0.5)
-        let radius = min(rect.width * 0.58, rect.height * 0.92)
+        let origin = CGPoint(x: rect.midX, y: rect.maxY - 2)
+        let radius = rect.height - 4
         ctx.setFillColor(iconColor.cgColor)
         ctx.move(to: origin)
-        ctx.addArc(center: origin, radius: radius, startAngle: -.pi * 0.77, endAngle: -.pi * 0.23, clockwise: false)
+        ctx.addArc(center: origin, radius: radius, startAngle: -.pi * 0.74, endAngle: -.pi * 0.26, clockwise: false)
         ctx.closePath()
         ctx.fillPath()
     }

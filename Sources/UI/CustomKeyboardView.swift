@@ -96,25 +96,26 @@ final class CustomKeyboardView: UIView {
         addSubview(keysContainer)
 
         t9PopupBar.axis = .horizontal
-        t9PopupBar.spacing = 4
-        t9PopupBar.distribution = .fillEqually
+        t9PopupBar.spacing = 6
+        t9PopupBar.distribution = .equalCentering
+        t9PopupBar.alignment = .center
+        t9PopupBar.layoutMargins = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        t9PopupBar.isLayoutMarginsRelativeArrangement = true
         t9PopupBar.isHidden = true
-        t9PopupBar.backgroundColor = .clear
-        t9PopupBar.layer.cornerRadius = 8
-        t9PopupBar.clipsToBounds = true
+        t9PopupBar.backgroundColor = Theme.isDark ? UIColor(white: 0.14, alpha: 0.98) : UIColor.white
+        t9PopupBar.layer.cornerRadius = 20
+        t9PopupBar.layer.shadowColor = UIColor.black.cgColor
+        t9PopupBar.layer.shadowOpacity = 0.18
+        t9PopupBar.layer.shadowRadius = 6
+        t9PopupBar.layer.shadowOffset = CGSize(width: 0, height: 2)
         t9PopupBar.translatesAutoresizingMaskIntoConstraints = false
-
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: Theme.isDark ? .dark : .extraLight))
-        blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        blur.frame = t9PopupBar.bounds
-        t9PopupBar.insertSubview(blur, at: 0)
 
         addSubview(t9PopupBar)
         NSLayoutConstraint.activate([
-            t9PopupBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            t9PopupBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            t9PopupBar.topAnchor.constraint(equalTo: topAnchor, constant: -38),
-            t9PopupBar.heightAnchor.constraint(equalToConstant: 34)
+            t9PopupBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            t9PopupBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -56),
+            t9PopupBar.topAnchor.constraint(equalTo: topAnchor, constant: -46),
+            t9PopupBar.heightAnchor.constraint(equalToConstant: 40)
         ])
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleKeyboardPan(_:)))
@@ -191,7 +192,10 @@ final class CustomKeyboardView: UIView {
                 lbl.text = ch == " " ? "␣" : ch
                 lbl.textAlignment = .center
                 lbl.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-                lbl.layer.cornerRadius = 6
+                lbl.translatesAutoresizingMaskIntoConstraints = false
+                lbl.widthAnchor.constraint(equalToConstant: 30).isActive = true
+                lbl.heightAnchor.constraint(equalToConstant: 30).isActive = true
+                lbl.layer.cornerRadius = 15
                 lbl.clipsToBounds = true
                 lbl.backgroundColor = idx == 0 ? Theme.waTealGreen : .clear
                 lbl.textColor = idx == 0 ? .white : (Theme.isDark ? .white : .black)

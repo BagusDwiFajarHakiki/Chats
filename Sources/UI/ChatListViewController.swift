@@ -737,6 +737,10 @@ extension ChatListViewController: UITextFieldDelegate {
 
 final class ArchivedChatsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
 
+    override var prefersStatusBarHidden: Bool { return true }
+
+    private let customStatusBar = CustomStatusBarView(title: "Diarsipkan")
+    private var highlightedRow = 0
     private let tableView = UITableView(frame: .zero, style: .plain)
     private var rooms: [MXRoom] = []
 
@@ -752,10 +756,18 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 78, bottom: 0, right: 0)
         tableView.tableFooterView = UIView()
         tableView.register(ChatListCell.self, forCellReuseIdentifier: ChatListCell.reuseId)
+        tableView.contentInset.top = 24
         view.addSubview(tableView)
 
+        customStatusBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(customStatusBar)
+
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            customStatusBar.topAnchor.constraint(equalTo: view.topAnchor),
+            customStatusBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            customStatusBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
@@ -766,6 +778,55 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
         applyTheme()
         reloadRooms()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        customStatusBar.applyTheme()
+        bindSharedKeyboard()
+    }
+
+    private func bindSharedKeyboard() {
+        guard let shell = KeyboardShellViewController.shared else { return }
+        shell.updateKeyboardVisibility()
+        let kb = shell.keyboardView
+        kb.onInsertText = { _ in }
+        kb.onDeleteBackward = {}
+        kb.onReplaceLastCharacter = { _ in }
+        kb.onShortcutBack = { [weak self] in
+            self?.navigationController?.popViewController(animated: true)
+        }
+        kb.onShortcutSettings = { [weak self] in
+            self?.navigationController?.pushViewController(SettingsViewController(), animated: true)
+        }
+        kb.onShortcutSelect = { [weak self] in
+            self?.openHighlightedArchived()
+        }
+        kb.onReturn = { [weak self] in
+            self?.openHighlightedArchived()
+        }
+        kb.onScrollUp = { [weak self] in
+            self?.moveArchivedHighlight(delta: -1)
+        }
+        kb.onScrollDown = { [weak self] in
+            self?.moveArchivedHighlight(delta: 1)
+        }
+    }
+
+    private func moveArchivedHighlight(delta: Int) {
+        guard !rooms.isEmpty else { return }
+        highlightedRow = min(max(0, highlightedRow + delta), rooms.count - 1)
+        let ip = IndexPath(row: highlightedRow, section: 0)
+        if ip.row < tableView.numberOfRows(inSection: 0) {
+            tableView.selectRow(at: ip, animated: true, scrollPosition: .middle)
+        }
+    }
+
+    private func openHighlightedArchived() {
+        guard !rooms.isEmpty else { return }
+        let idx = min(max(0, highlightedRow), rooms.count - 1)
+        navigationController?.pushViewController(ChatRoomViewController(room: rooms[idx]), animated: true)
     }
 
     deinit {
