@@ -25,6 +25,7 @@ final class CustomKeyboardView: UIView {
     private var hasTextInComposer = false
     private weak var sendKeyButton: UIButton?
     private let qwertyPopupView = UILabel()
+    private let qwertyPopupIcon = UIImageView()
     private let t9PopupContainer = UIView()
     private let t9PopupBar = UIStackView()
     private var t9PopupChars: [String] = []
@@ -180,6 +181,10 @@ final class CustomKeyboardView: UIView {
         qwertyPopupView.layer.cornerRadius = 17
         qwertyPopupView.clipsToBounds = true
         qwertyPopupView.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
+        qwertyPopupIcon.frame = CGRect(x: 8, y: 8, width: 18, height: 18)
+        qwertyPopupIcon.contentMode = .scaleAspectFit
+        qwertyPopupIcon.isHidden = true
+        qwertyPopupView.addSubview(qwertyPopupIcon)
         addSubview(qwertyPopupView)
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleKeyboardPan(_:)))
@@ -300,17 +305,26 @@ final class CustomKeyboardView: UIView {
     }
 
     @objc private func handleEmojiLongPress(_ gesture: UILongPressGestureRecognizer) {
+        if mode == .t9 {
+            guard gesture.state == .began else { return }
+            setMode(.emoji)
+            return
+        }
         guard let btn = gesture.view as? UIButton else { return }
         if gesture.state == .began {
             let rect = btn.convert(btn.bounds, to: self)
-            qwertyPopupView.text = "☺"
+            qwertyPopupView.text = nil
+            qwertyPopupIcon.image = IconFactory.smiley(size: 18, color: .white).withRenderingMode(.alwaysOriginal)
+            qwertyPopupIcon.isHidden = false
             qwertyPopupView.center = CGPoint(x: rect.midX, y: rect.minY - 22)
             qwertyPopupView.isHidden = false
             bringSubviewToFront(qwertyPopupView)
         } else if gesture.state == .ended {
+            qwertyPopupIcon.isHidden = true
             qwertyPopupView.isHidden = true
             setMode(.emoji)
         } else if gesture.state == .cancelled || gesture.state == .failed {
+            qwertyPopupIcon.isHidden = true
             qwertyPopupView.isHidden = true
         }
     }
@@ -448,6 +462,7 @@ final class CustomKeyboardView: UIView {
               let symbol = qwertySymbolHints[key] else { return }
         if gesture.state == .began {
             let rect = btn.convert(btn.bounds, to: self)
+            qwertyPopupIcon.isHidden = true
             qwertyPopupView.text = symbol
             qwertyPopupView.center = CGPoint(x: rect.midX, y: rect.minY - 22)
             qwertyPopupView.isHidden = false

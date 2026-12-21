@@ -20,17 +20,30 @@ final class SettingsViewController: UITableViewController {
     override var prefersStatusBarHidden: Bool { return true }
 
     private let customStatusBar = CustomStatusBarView(title: "Pengaturan")
+    private var highlightedIndex = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Pengaturan"
-        tableView.tableHeaderView = customStatusBar
-        customStatusBar.frame = CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 22)
+        tableView.contentInset.top = 24
+        tableView.scrollIndicatorInsets.top = 24
+        customStatusBar.frame = CGRect(x: 0, y: -24, width: tableView.bounds.width, height: 22)
+        tableView.addSubview(customStatusBar)
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .chatPreferencesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .matrixVerificationUpdated, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .matrixKeysRestored, object: nil)
         applyTheme()
+    }
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        customStatusBar.frame = CGRect(
+            x: 0,
+            y: scrollView.contentOffset.y,
+            width: scrollView.bounds.width,
+            height: 22
+        )
+        tableView.bringSubviewToFront(customStatusBar)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -51,22 +64,44 @@ final class SettingsViewController: UITableViewController {
         kb.onDeleteBackward = {}
         kb.onReplaceLastCharacter = { _ in }
         kb.onReturn = {}
-        kb.onShortcutSelect = {}
+        kb.onShortcutSelect = { [weak self] in
+            self?.activateHighlightedSetting()
+        }
         kb.onShortcutSettings = {}
         kb.onShortcutBack = { [weak self] in
             self?.navigationController?.popViewController(animated: true)
         }
         kb.onScrollUp = { [weak self] in
-            guard let self = self else { return }
-            let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 120)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            self?.moveSettingHighlight(delta: -1)
         }
         kb.onScrollDown = { [weak self] in
-            guard let self = self else { return }
-            let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
-            let nextY = min(maxY, self.tableView.contentOffset.y + 120)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            self?.moveSettingHighlight(delta: 1)
         }
+    }
+
+    private func allSettingIndexPaths() -> [IndexPath] {
+        var list: [IndexPath] = []
+        for s in 0..<numberOfSections(in: tableView) {
+            for r in 0..<tableView(tableView, numberOfRowsInSection: s) {
+                list.append(IndexPath(row: r, section: s))
+            }
+        }
+        return list
+    }
+
+    private func moveSettingHighlight(delta: Int) {
+        let paths = allSettingIndexPaths()
+        guard !paths.isEmpty else { return }
+        highlightedIndex = min(max(0, highlightedIndex + delta), paths.count - 1)
+        let ip = paths[highlightedIndex]
+        tableView.selectRow(at: ip, animated: true, scrollPosition: .middle)
+    }
+
+    private func activateHighlightedSetting() {
+        let paths = allSettingIndexPaths()
+        guard !paths.isEmpty else { return }
+        let ip = paths[min(max(0, highlightedIndex), paths.count - 1)]
+        tableView(tableView, didSelectRowAt: ip)
     }
 
     deinit {
@@ -95,9 +130,9 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .account: return 4
-        case .appearance: return 2
+        case .appearance: return 1
         case .chatsBehavior: return 1
-        case .session: return 2
+        case .session: return 1
         }
     }
 
@@ -183,23 +218,13 @@ final class SettingsViewController: UITableViewController {
             cell.selectionStyle = .none
 
         case .appearance:
-            if indexPath.row == 0 {
-                cell.textLabel?.text = "Tema Tampilan"
-                cell.detailTextLabel?.text = Theme.currentThemeMode.title
-                cell.accessoryType = .disclosureIndicator
-            } else {
-                cell.textLabel?.text = "Ukuran Teks"
-                cell.detailTextLabel?.text = Theme.currentFontScale.title
-                cell.accessoryType = .disclosureIndicator
-            }
+            cell.textLabel?.text = "Tema Tampilan"
+            cell.detailTextLabel?.text = Theme.currentThemeMode.title
+            cell.accessoryType = .disclosureIndicator
 
         case .session:
-            if indexPath.row == 0 {
-                cell.textLabel?.text = "Bersihkan Cache & Sinkron Ulang"
-            } else {
-                cell.textLabel?.text = "Keluar (Logout)"
-                cell.textLabel?.textColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
-            }
+            cell.textLabel?.text = "Keluar (Logout)"
+            cell.textLabel?.textColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
         }
         return cell
     }
@@ -220,18 +245,10 @@ final class SettingsViewController: UITableViewController {
             break
 
         case .appearance:
-            if indexPath.row == 0 {
-                pickThemeMode()
-            } else {
-                pickFontScale()
-            }
+            pickThemeMode()
 
         case .session:
-            if indexPath.row == 0 {
-                confirmResync()
-            } else {
-                confirmLogout()
-            }
+            confirmLogout()
         }
     }
 

@@ -229,14 +229,17 @@ private final class CircularBatteryView: UIView {
             ctx.setFillColor(ringColor.cgColor)
             bolt.fill()
         } else {
-            let pct = "\(Int(round(level * 100)))"
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.boldSystemFont(ofSize: 6.5),
-                .foregroundColor: ringColor
-            ]
-            let str = NSAttributedString(string: pct, attributes: attrs)
-            let size = str.size()
-            str.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
+            let pctVal = Int(round(level * 100))
+            if pctVal < 100 {
+                let pct = "\(pctVal)"
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.boldSystemFont(ofSize: 5.2),
+                    .foregroundColor: ringColor
+                ]
+                let str = NSAttributedString(string: pct, attributes: attrs)
+                let size = str.size()
+                str.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
+            }
         }
     }
 }

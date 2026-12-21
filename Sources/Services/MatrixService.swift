@@ -1533,15 +1533,21 @@ final class MatrixService {
         case "m.video": return "Video"
         case "m.location": return "Lokasi"
         case "m.file":
-            let ext = URL(fileURLWithPath: body).pathExtension.uppercased()
+            let contentFilename = (content["filename"] as? String) ?? ""
+            let rawName = !contentFilename.isEmpty ? contentFilename : body
+            let ext = URL(fileURLWithPath: rawName).pathExtension.uppercased()
             if ext == "VCF" || mime.contains("vcard") {
-                let name = URL(fileURLWithPath: body).deletingPathExtension().lastPathComponent
+                let name = URL(fileURLWithPath: rawName).deletingPathExtension().lastPathComponent
                 return name.isEmpty ? "Kontak" : "Kontak: \(name)"
             }
-            return body.isEmpty ? "Berkas" : body
+            return rawName.isEmpty ? "Berkas" : rawName
         default:
             var text = body.isEmpty ? "Pesan" : stripReplyFallback(from: body)
-            if text.lowercased().contains("forwarded message") {
+            let lower = text.lowercased()
+            if lower.contains("incoming call") || lower.contains("missed call") || lower.contains("voice call") || lower.contains("video call") {
+                return lower.contains("video call") ? "Video call" : "Voice call"
+            }
+            if lower.contains("forwarded message") {
                 text = text
                     .replacingOccurrences(of: "> Forwarded message\n", with: "", options: [.caseInsensitive])
                     .replacingOccurrences(of: "Forwarded message:\n", with: "", options: [.caseInsensitive])

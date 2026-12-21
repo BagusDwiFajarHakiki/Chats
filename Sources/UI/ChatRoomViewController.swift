@@ -2766,8 +2766,8 @@ private final class MessageBubbleCell: UITableViewCell {
         bubbleStack.addArrangedSubview(messageImageView)
         bubbleStack.addArrangedSubview(loopingGifView)
         bubbleStack.addArrangedSubview(mediaActionButton)
-        bubbleStack.addArrangedSubview(textRowStack)
         bubbleStack.addArrangedSubview(linkPreviewCard)
+        bubbleStack.addArrangedSubview(textRowStack)
         bubbleStack.addArrangedSubview(metaStack)
         bubbleView.addSubview(bubbleStack)
 
