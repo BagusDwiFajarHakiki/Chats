@@ -1170,7 +1170,10 @@ final class ChatRoomViewController: UIViewController {
                         self.tableView.insertRows(at: [IndexPath(row: self.events.count - 1, section: 0)], with: .bottom)
                     } else {
                         self.events.sort { $0.originServerTs < $1.originServerTs }
-                        self.tableView.reloadData()
+                        UIView.performWithoutAnimation {
+                self.tableView.reloadData()
+                self.tableView.layoutIfNeeded()
+            }
                     }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: reloadWorkItem!)
@@ -1253,7 +1256,10 @@ final class ChatRoomViewController: UIViewController {
                 self.loadOlderButton.isEnabled = canMore
                 self.events.sort { $0.originServerTs < $1.originServerTs }
                 self.rebuildEventsIndex()
+                UIView.performWithoutAnimation {
                 self.tableView.reloadData()
+                self.tableView.layoutIfNeeded()
+            }
                 self.refreshReadReceipts()
                 self.retryDecryptingCurrentEvents()
                 self.prewarmLinkPreviews(for: Array(self.events.suffix(10)))
@@ -1471,7 +1477,10 @@ final class ChatRoomViewController: UIViewController {
                 self.eventsById[newId] = echo
                 MatrixService.shared.promoteOutgoingCache(from: initialEchoId, to: newId)
             }
-            self.tableView.reloadData()
+            UIView.performWithoutAnimation {
+                self.tableView.reloadData()
+                self.tableView.layoutIfNeeded()
+            }
             switch response {
             case .success:
                 MatrixService.shared.recordOutgoingLastMessage(event: localEcho, in: self.room.roomId)
@@ -1684,7 +1693,10 @@ final class ChatRoomViewController: UIViewController {
                 player.play()
                 self.audioPlayer = player
                 self.playingEventId = eventId
+                UIView.performWithoutAnimation {
                 self.tableView.reloadData()
+                self.tableView.layoutIfNeeded()
+            }
             } catch {
                 self.showAlert(title: "Gagal Putar Audio", message: error.localizedDescription)
             }

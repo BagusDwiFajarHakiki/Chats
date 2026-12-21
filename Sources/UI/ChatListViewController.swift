@@ -649,7 +649,7 @@ extension ChatListViewController: UITableViewDataSource, UITableViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView, scrollView.isDragging || scrollView.isDecelerating else { return }
         guard !activeRooms.isEmpty, tableView.numberOfSections > 1 else { return }
-        let probePoint = CGPoint(x: tableView.bounds.midX, y: scrollView.contentOffset.y + tableView.contentInset.top + 48)
+        let probePoint = CGPoint(x: tableView.bounds.midX, y: scrollView.contentOffset.y + tableView.bounds.height * 0.5)
         if let ip = tableView.indexPathForRow(at: probePoint), ip.section == 1, ip.row != highlightedRow {
             highlightedRow = ip.row
             tableView.selectRow(at: ip, animated: false, scrollPosition: .none)
@@ -944,7 +944,7 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView, scrollView.isDragging || scrollView.isDecelerating else { return }
         guard !rooms.isEmpty else { return }
-        let probePoint = CGPoint(x: tableView.bounds.midX, y: scrollView.contentOffset.y + tableView.contentInset.top + 48)
+        let probePoint = CGPoint(x: tableView.bounds.midX, y: scrollView.contentOffset.y + tableView.bounds.height * 0.5)
         if let ip = tableView.indexPathForRow(at: probePoint), ip.section == 0, ip.row != highlightedRow {
             highlightedRow = ip.row
             tableView.selectRow(at: ip, animated: false, scrollPosition: .none)
