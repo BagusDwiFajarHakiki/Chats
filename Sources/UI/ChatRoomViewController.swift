@@ -145,6 +145,7 @@ final class ChatRoomViewController: UIViewController {
         guard let shell = KeyboardShellViewController.shared else { return }
         shell.updateKeyboardVisibility()
         let kb = shell.keyboardView
+        kb.setInChatMode(true)
         kb.onInsertText = { [weak self] text in
             guard let self = self else { return }
             self.textView.text = (self.textView.text ?? "") + text
@@ -435,6 +436,25 @@ final class ChatRoomViewController: UIViewController {
     @objc private func handleContextualEdit() {
         guard let event = selectedEventForAction else { return }
         exitContextualActionMode()
+        let myId = MatrixService.shared.session?.myUserId?.lowercased()
+        let isOutgoing = (event.sender?.lowercased() == myId)
+        let msgType = event.content?["msgtype"] as? String
+        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        let ageMs = nowMs > event.originServerTs ? (nowMs - event.originServerTs) : 0
+        let fifteenMinMs: UInt64 = 15 * 60 * 1000
+
+        guard isOutgoing else {
+            showAlert(title: "Tidak Bisa Diedit", message: "Hanya pesan milik sendiri yang dapat diedit di WhatsApp.")
+            return
+        }
+        guard msgType == "m.text" else {
+            showAlert(title: "Tidak Bisa Diedit", message: "Hanya pesan teks yang dapat diedit di WhatsApp.")
+            return
+        }
+        guard ageMs <= fifteenMinMs else {
+            showAlert(title: "Waktu Edit Habis", message: "Sesuai aturan WhatsApp, pesan hanya dapat diedit dalam 15 menit setelah dikirim.")
+            return
+        }
         setEditTarget(event)
     }
 

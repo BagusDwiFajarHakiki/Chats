@@ -297,6 +297,7 @@ final class ChatListViewController: UIViewController {
         guard let shell = KeyboardShellViewController.shared else { return }
         shell.updateKeyboardVisibility()
         let kb = shell.keyboardView
+        kb.setInChatMode(false)
         kb.onInsertText = { _ in }
         kb.onDeleteBackward = {}
         kb.onReplaceLastCharacter = { _ in }
@@ -791,6 +792,7 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         guard let shell = KeyboardShellViewController.shared else { return }
         shell.updateKeyboardVisibility()
         let kb = shell.keyboardView
+        kb.setInChatMode(false)
         kb.onInsertText = { _ in }
         kb.onDeleteBackward = {}
         kb.onReplaceLastCharacter = { _ in }

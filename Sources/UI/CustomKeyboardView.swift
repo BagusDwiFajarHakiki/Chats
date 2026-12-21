@@ -5,6 +5,7 @@ final class CustomKeyboardView: UIView {
         case qwerty
         case t9
         case symbols
+        case emoji
     }
 
     var onInsertText: ((String) -> Void)?
@@ -25,6 +26,8 @@ final class CustomKeyboardView: UIView {
     private var t9PopupIndex = 0
 
     private var mode: LayoutMode
+    private var previousTextMode: LayoutMode = .qwerty
+    private var isInChat = false
     private var isShifted = false
     private let shortcutBar = UIStackView()
     private let keysContainer = UIStackView()
@@ -34,7 +37,7 @@ final class CustomKeyboardView: UIView {
     private var lastT9Index = 0
     private var lastT9Time: TimeInterval = 0
     private let t9Map: [String: String] = [
-        "1": ".,?!@1",
+        "1": "\"?()1",
         "2": "abc2",
         "3": "def3",
         "4": "ghi4",
@@ -67,10 +70,26 @@ final class CustomKeyboardView: UIView {
 
     func setMode(_ newMode: LayoutMode) {
         guard mode != newMode else { return }
+        if newMode == .emoji && mode != .emoji {
+            previousTextMode = (mode == .t9) ? .t9 : .qwerty
+        }
         mode = newMode
         lastT9Key = nil
+        buildShortcutBar()
         rebuildKeys()
-        onToggleMode?(newMode)
+        if newMode == .qwerty || newMode == .t9 {
+            onToggleMode?(newMode)
+        }
+    }
+
+    func setInChatMode(_ inChat: Bool) {
+        guard isInChat != inChat else { return }
+        isInChat = inChat
+        if !inChat && mode == .emoji {
+            mode = previousTextMode
+            rebuildKeys()
+        }
+        buildShortcutBar()
     }
 
     func applyTheme() {
@@ -114,7 +133,7 @@ final class CustomKeyboardView: UIView {
         NSLayoutConstraint.activate([
             t9PopupBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             t9PopupBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -56),
-            t9PopupBar.topAnchor.constraint(equalTo: topAnchor, constant: -46),
+            t9PopupBar.topAnchor.constraint(equalTo: topAnchor, constant: -52),
             t9PopupBar.heightAnchor.constraint(equalToConstant: 40)
         ])
 
@@ -228,20 +247,56 @@ final class CustomKeyboardView: UIView {
         }
     }
 
+    @objc private func handleOkLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let next: LayoutMode = (mode == .t9 || (mode == .emoji && previousTextMode == .t9)) ? .qwerty : .t9
+        setMode(next)
+    }
+
+    @objc private func handleEmojiLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        setMode(.emoji)
+    }
+
+    @objc private func handleShiftLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        isShifted.toggle()
+        rebuildKeys()
+    }
+
     private func buildShortcutBar() {
         shortcutBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
         let backBtn = makeShortcutButton(title: "←") { [weak self] in
-            self?.onShortcutBack?()
+            guard let self = self else { return }
+            if self.mode == .emoji {
+                self.setMode(self.previousTextMode)
+            } else {
+                self.onShortcutBack?()
+            }
         }
         let okBtn = makeShortcutButton(title: "OK") { [weak self] in
             self?.onShortcutSelect?()
         }
-        let settingsBtn = makeShortcutButton(title: "⚙") { [weak self] in
-            self?.onShortcutSettings?()
+        let okLP = UILongPressGestureRecognizer(target: self, action: #selector(handleOkLongPress(_:)))
+        okLP.minimumPressDuration = 0.45
+        okBtn.addGestureRecognizer(okLP)
+
+        let rightBtn: UIButton
+        if isInChat {
+            rightBtn = makeShortcutButton(title: "⌫") { [weak self] in
+                self?.onDeleteBackward?()
+            }
+            let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
+            delLP.minimumPressDuration = 0.35
+            rightBtn.addGestureRecognizer(delLP)
+        } else {
+            rightBtn = makeShortcutButton(title: "⚙") { [weak self] in
+                self?.onShortcutSettings?()
+            }
         }
 
-        [backBtn, okBtn, settingsBtn].forEach { shortcutBar.addArrangedSubview($0) }
+        [backBtn, okBtn, rightBtn].forEach { shortcutBar.addArrangedSubview($0) }
     }
 
     private func makeShortcutButton(title: String, action: @escaping () -> Void) -> UIButton {
@@ -264,6 +319,31 @@ final class CustomKeyboardView: UIView {
             buildT9Rows()
         case .symbols:
             buildSymbolRows()
+        case .emoji:
+            buildEmojiRows()
+        }
+    }
+
+    private func buildEmojiRows() {
+        let rows = [
+            ["😀", "😂", "😍", "🥰", "😊", "🙏", "👍", "❤️"],
+            ["😢", "😭", "😅", "🤣", "😉", "🤔", "😎", "🔥"],
+            ["👏", "🎉", "👌", "🤝", "😴", "🥺", "😤", "💯"],
+            ["✅", "❌", "⭐", "✨", "💬", "📷", "🎥", "🎵"]
+        ]
+        for row in rows {
+            let stack = UIStackView()
+            stack.axis = .horizontal
+            stack.spacing = 4
+            stack.distribution = .fillEqually
+            for emoji in row {
+                let btn = makeKey(title: emoji, fontSize: 19) { [weak self] in
+                    guard let self = self, !self.isPanningScroll else { return }
+                    self.onInsertText?(emoji)
+                }
+                stack.addArrangedSubview(btn)
+            }
+            keysContainer.addArrangedSubview(stack)
         }
     }
 
@@ -338,10 +418,10 @@ final class CustomKeyboardView: UIView {
 
     private func buildT9Rows() {
         let rows: [[(String, String)]] = [
-            [("1", ".,?"), ("2", "abc"), ("3", "def")],
+            [("1", "\"?()"), ("2", "abc"), ("3", "def")],
             [("4", "ghi"), ("5", "jkl"), ("6", "mno")],
             [("7", "pqrs"), ("8", "tuv"), ("9", "wxyz")],
-            [("*", isShifted ? "⇧" : "↑"), ("0", "␣"), ("#", "⌫")]
+            [(".", ""), ("0", "␣"), (",", "")]
         ]
         for row in rows {
             let stack = UIStackView()
@@ -349,28 +429,25 @@ final class CustomKeyboardView: UIView {
             stack.spacing = 5
             stack.distribution = .fillEqually
             for (digit, sub) in row {
-                let shownSub = (digit != "*" && digit != "#" && isShifted) ? sub.uppercased() : sub
-                let title = "\(digit) \(shownSub)"
-                let keyBtn = makeKey(title: title, fontSize: 15) { [weak self] in
+                let shownSub = (!sub.isEmpty && digit != "1" && digit != "0" && isShifted) ? sub.uppercased() : sub
+                let title = shownSub.isEmpty ? digit : "\(digit) \(shownSub)"
+                let keyBtn = makeKey(title: title, fontSize: shownSub.isEmpty ? 20 : 15) { [weak self] in
                     guard let self = self, !self.isPanningScroll else { return }
-                    if digit == "*" {
-                        self.isShifted.toggle()
-                        self.rebuildKeys()
-                    } else if digit == "#" {
+                    if digit == "." || digit == "," {
                         self.lastT9Key = nil
-                        self.onDeleteBackward?()
+                        self.onInsertText?(digit)
                     } else {
                         self.handleT9Tap(digit: digit)
                     }
                 }
-                if digit == "*" {
-                    let starLP = UILongPressGestureRecognizer(target: self, action: #selector(handleStarLongPress(_:)))
-                    starLP.minimumPressDuration = 0.45
-                    keyBtn.addGestureRecognizer(starLP)
-                } else if digit == "#" {
-                    let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
-                    delLP.minimumPressDuration = 0.35
-                    keyBtn.addGestureRecognizer(delLP)
+                if digit == "." {
+                    let shiftLP = UILongPressGestureRecognizer(target: self, action: #selector(handleShiftLongPress(_:)))
+                    shiftLP.minimumPressDuration = 0.35
+                    keyBtn.addGestureRecognizer(shiftLP)
+                } else if digit == "," {
+                    let emojiLP = UILongPressGestureRecognizer(target: self, action: #selector(handleEmojiLongPress(_:)))
+                    emojiLP.minimumPressDuration = 0.35
+                    keyBtn.addGestureRecognizer(emojiLP)
                 } else {
                     let popLP = UILongPressGestureRecognizer(target: self, action: #selector(handleT9DigitLongPress(_:)))
                     popLP.minimumPressDuration = 0.32
@@ -412,8 +489,8 @@ final class CustomKeyboardView: UIView {
             guard let self = self else { return }
             self.setMode(self.mode == .symbols ? .qwerty : .symbols)
         }
-        let t9Btn = makeSpecialKey(title: "T9", widthMultiplier: 1.0) { [weak self] in
-            self?.setMode(.t9)
+        let emojiBtn = makeSpecialKey(title: "☺", widthMultiplier: 1.0) { [weak self] in
+            self?.setMode(.emoji)
         }
         let space = makeKey(title: "Spasi", fontSize: 13) { [weak self] in
             guard let self = self, !self.isPanningScroll else { return }
@@ -430,7 +507,7 @@ final class CustomKeyboardView: UIView {
         send.setTitleColor(.white, for: .normal)
 
         stack.addArrangedSubview(sym)
-        stack.addArrangedSubview(t9Btn)
+        stack.addArrangedSubview(emojiBtn)
         stack.addArrangedSubview(space)
         stack.addArrangedSubview(dot)
         stack.addArrangedSubview(send)
