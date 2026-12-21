@@ -513,7 +513,7 @@ final class CustomKeyboardView: UIView {
         stack.addArrangedSubview(send)
 
         sym.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.14).isActive = true
-        t9Btn.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
+        emojiBtn.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
         space.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.39).isActive = true
         dot.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
         return stack
