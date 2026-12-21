@@ -99,13 +99,16 @@ final class CustomKeyboardView: UIView {
         t9PopupBar.spacing = 4
         t9PopupBar.distribution = .fillEqually
         t9PopupBar.isHidden = true
-        t9PopupBar.backgroundColor = Theme.isDark ? UIColor(white: 0.16, alpha: 0.96) : UIColor(white: 1.0, alpha: 0.96)
+        t9PopupBar.backgroundColor = .clear
         t9PopupBar.layer.cornerRadius = 8
-        t9PopupBar.layer.shadowColor = UIColor.black.cgColor
-        t9PopupBar.layer.shadowOpacity = 0.2
-        t9PopupBar.layer.shadowRadius = 4
-        t9PopupBar.layer.shadowOffset = CGSize(width: 0, height: 2)
+        t9PopupBar.clipsToBounds = true
         t9PopupBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: Theme.isDark ? .dark : .extraLight))
+        blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        blur.frame = t9PopupBar.bounds
+        t9PopupBar.insertSubview(blur, at: 0)
+
         addSubview(t9PopupBar)
         NSLayoutConstraint.activate([
             t9PopupBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
@@ -138,14 +141,14 @@ final class CustomKeyboardView: UIView {
             isPanningScroll = false
         } else if gesture.state == .changed {
             let dy = gesture.translation(in: self).y
-            if dy < -26 {
-                isPanningScroll = true
-                gesture.setTranslation(.zero, in: self)
-                onScrollDown?()
-            } else if dy > 26 {
+            if dy < -24 {
                 isPanningScroll = true
                 gesture.setTranslation(.zero, in: self)
                 onScrollUp?()
+            } else if dy > 24 {
+                isPanningScroll = true
+                gesture.setTranslation(.zero, in: self)
+                onScrollDown?()
             }
         } else if gesture.state == .ended || gesture.state == .cancelled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in

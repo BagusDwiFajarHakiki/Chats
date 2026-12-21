@@ -169,9 +169,7 @@ final class ChatRoomViewController: UIViewController {
         kb.onShortcutBack = { [weak self] in
             self?.navigationController?.popViewController(animated: true)
         }
-        kb.onShortcutSelect = { [weak self] in
-            self?.handleActionButtonTap()
-        }
+        kb.onShortcutSelect = {}
         kb.onShortcutSettings = { [weak self] in
             guard let self = self else { return }
             self.navigationController?.setNavigationBarHidden(false, animated: false)
@@ -195,6 +193,13 @@ final class ChatRoomViewController: UIViewController {
         navigationController?.setNavigationBarHidden(true, animated: false)
         customStatusBar.applyTheme()
         bindSharedKeyboard()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if Theme.keyboardMode != .system {
+            textView.becomeFirstResponder()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

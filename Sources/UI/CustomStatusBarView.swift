@@ -77,13 +77,13 @@ final class CustomStatusBarView: UIView {
 
             batteryView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             batteryView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            batteryView.widthAnchor.constraint(equalToConstant: 13),
-            batteryView.heightAnchor.constraint(equalToConstant: 13),
+            batteryView.widthAnchor.constraint(equalToConstant: 16),
+            batteryView.heightAnchor.constraint(equalToConstant: 16),
 
             wifiView.trailingAnchor.constraint(equalTo: batteryView.leadingAnchor, constant: -6),
             wifiView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            wifiView.widthAnchor.constraint(equalToConstant: 13),
-            wifiView.heightAnchor.constraint(equalToConstant: 10)
+            wifiView.widthAnchor.constraint(equalToConstant: 15),
+            wifiView.heightAnchor.constraint(equalToConstant: 12)
         ])
 
         applyTheme()
@@ -217,6 +217,15 @@ private final class CircularBatteryView: UIView {
             bolt.close()
             ctx.setFillColor(ringColor.cgColor)
             bolt.fill()
+        } else {
+            let pct = "\(Int(round(level * 100)))"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.boldSystemFont(ofSize: 5.8),
+                .foregroundColor: ringColor
+            ]
+            let str = NSAttributedString(string: pct, attributes: attrs)
+            let size = str.size()
+            str.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
         }
     }
 }

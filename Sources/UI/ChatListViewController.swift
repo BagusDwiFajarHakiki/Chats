@@ -965,6 +965,27 @@ final class ChatListCell: UITableViewCell {
         setupUI()
     }
 
+    override func setSelected(_ selected: Bool, animated: Bool) {
+        let savedAvatarBg = avatarView.backgroundColor
+        let savedBadgeBg = badgeLabel.backgroundColor
+        super.setSelected(selected, animated: animated)
+        avatarView.backgroundColor = savedAvatarBg
+        badgeLabel.backgroundColor = savedBadgeBg
+        let selView = UIView()
+        selView.backgroundColor = Theme.isDark
+            ? Theme.waTealGreen.withAlphaComponent(0.32)
+            : Theme.waTealGreen.withAlphaComponent(0.14)
+        selectedBackgroundView = selView
+    }
+
+    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        let savedAvatarBg = avatarView.backgroundColor
+        let savedBadgeBg = badgeLabel.backgroundColor
+        super.setHighlighted(highlighted, animated: animated)
+        avatarView.backgroundColor = savedAvatarBg
+        badgeLabel.backgroundColor = savedBadgeBg
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }

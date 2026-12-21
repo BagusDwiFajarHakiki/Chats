@@ -17,9 +17,15 @@ final class SettingsViewController: UITableViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override var prefersStatusBarHidden: Bool { return true }
+
+    private let customStatusBar = CustomStatusBarView(title: "Pengaturan")
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Pengaturan"
+        tableView.tableHeaderView = customStatusBar
+        customStatusBar.frame = CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 22)
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .chatPreferencesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadTable), name: .matrixVerificationUpdated, object: nil)
@@ -29,8 +35,37 @@ final class SettingsViewController: UITableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        customStatusBar.applyTheme()
+        bindSharedKeyboard()
         MatrixService.shared.refreshCrossSigningState()
         tableView.reloadData()
+    }
+
+    private func bindSharedKeyboard() {
+        guard let shell = KeyboardShellViewController.shared else { return }
+        shell.updateKeyboardVisibility()
+        let kb = shell.keyboardView
+        kb.onInsertText = { _ in }
+        kb.onDeleteBackward = {}
+        kb.onReplaceLastCharacter = { _ in }
+        kb.onReturn = {}
+        kb.onShortcutSelect = {}
+        kb.onShortcutSettings = {}
+        kb.onShortcutBack = { [weak self] in
+            self?.navigationController?.popViewController(animated: true)
+        }
+        kb.onScrollUp = { [weak self] in
+            guard let self = self else { return }
+            let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 120)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+        }
+        kb.onScrollDown = { [weak self] in
+            guard let self = self else { return }
+            let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
+            let nextY = min(maxY, self.tableView.contentOffset.y + 120)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+        }
     }
 
     deinit {
@@ -59,7 +94,7 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .account: return 4
-        case .appearance: return 3
+        case .appearance: return 2
         case .chatsBehavior: return 1
         case .session: return 2
         }
@@ -151,17 +186,9 @@ final class SettingsViewController: UITableViewController {
                 cell.textLabel?.text = "Tema Tampilan"
                 cell.detailTextLabel?.text = Theme.currentThemeMode.title
                 cell.accessoryType = .disclosureIndicator
-            } else if indexPath.row == 1 {
+            } else {
                 cell.textLabel?.text = "Ukuran Teks"
                 cell.detailTextLabel?.text = Theme.currentFontScale.title
-                cell.accessoryType = .disclosureIndicator
-            } else {
-                cell.textLabel?.text = "Mode Keyboard"
-                switch Theme.keyboardMode {
-                case .system: cell.detailTextLabel?.text = "Sistem (Gboard)"
-                case .qwerty: cell.detailTextLabel?.text = "Kustom QWERTY"
-                case .t9: cell.detailTextLabel?.text = "Kustom T9"
-                }
                 cell.accessoryType = .disclosureIndicator
             }
 
@@ -194,10 +221,8 @@ final class SettingsViewController: UITableViewController {
         case .appearance:
             if indexPath.row == 0 {
                 pickThemeMode()
-            } else if indexPath.row == 1 {
-                pickFontScale()
             } else {
-                pickKeyboardMode()
+                pickFontScale()
             }
 
         case .session:
