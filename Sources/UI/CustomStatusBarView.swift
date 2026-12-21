@@ -26,7 +26,7 @@ final class CustomStatusBarView: UIView {
     }
 
     private func setupUI(title: String) {
-        backgroundColor = Theme.waHeaderBackground
+        backgroundColor = Theme.waTealGreen
 
         titleLabel.text = title
         titleLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
