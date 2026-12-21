@@ -138,10 +138,13 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func setupDockedKeyboardIfNeeded() {
-        guard Theme.keyboardMode != .system else { return }
-        let initial: CustomKeyboardView.LayoutMode = (Theme.keyboardMode == .t9) ? .t9 : .qwerty
-        let kb = CustomKeyboardView(initialMode: initial)
-        kb.translatesAutoresizingMaskIntoConstraints = false
+        bindSharedKeyboard()
+    }
+
+    private func bindSharedKeyboard() {
+        guard let shell = KeyboardShellViewController.shared else { return }
+        shell.updateKeyboardVisibility()
+        let kb = shell.keyboardView
         kb.onInsertText = { [weak self] text in
             guard let self = self else { return }
             self.textView.text = (self.textView.text ?? "") + text
@@ -166,6 +169,9 @@ final class ChatRoomViewController: UIViewController {
         kb.onShortcutBack = { [weak self] in
             self?.navigationController?.popViewController(animated: true)
         }
+        kb.onShortcutSelect = { [weak self] in
+            self?.handleActionButtonTap()
+        }
         kb.onShortcutSettings = { [weak self] in
             guard let self = self else { return }
             self.navigationController?.setNavigationBarHidden(false, animated: false)
@@ -182,25 +188,13 @@ final class ChatRoomViewController: UIViewController {
             let nextY = min(maxY, self.tableView.contentOffset.y + 180)
             self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
         }
-        kb.onToggleMode = { newMode in
-            Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
-        }
-        view.addSubview(kb)
-        dockedKeyboard = kb
-        NSLayoutConstraint.activate([
-            kb.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            kb.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            kb.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            kb.heightAnchor.constraint(equalToConstant: 186)
-        ])
-        composerBottomConstraint?.constant = -186
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
         customStatusBar.applyTheme()
-        dockedKeyboard?.applyTheme()
+        bindSharedKeyboard()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -490,11 +484,29 @@ final class ChatRoomViewController: UIViewController {
         for emoji in Self.quickReactions {
             let btn = UIButton(type: .system)
             btn.setTitle(emoji, for: .normal)
-            EmojiFixHelper.setupEmojiButton(btn, fontSize: 24)
+            EmojiFixHelper.setupEmojiButton(btn, fontSize: 22)
             btn.accessibilityLabel = emoji
             btn.addTarget(self, action: #selector(handleFloatingEmojiTap(_:)), for: .touchUpInside)
             stack.addArrangedSubview(btn)
         }
+
+        let editBtn = UIButton(type: .system)
+        editBtn.setImage(IconFactory.editPencil(size: 18, color: Theme.waTealGreen), for: .normal)
+        editBtn.tintColor = Theme.waTealGreen
+        editBtn.addTarget(self, action: #selector(handleContextualEdit), for: .touchUpInside)
+        stack.addArrangedSubview(editBtn)
+
+        let forwardBtn = UIButton(type: .system)
+        forwardBtn.setImage(IconFactory.forward(size: 18, color: Theme.waTealGreen), for: .normal)
+        forwardBtn.tintColor = Theme.waTealGreen
+        forwardBtn.addTarget(self, action: #selector(handleContextualForward), for: .touchUpInside)
+        stack.addArrangedSubview(forwardBtn)
+
+        let deleteBtn = UIButton(type: .system)
+        deleteBtn.setImage(IconFactory.trash(size: 18, color: UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)), for: .normal)
+        deleteBtn.tintColor = UIColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
+        deleteBtn.addTarget(self, action: #selector(handleContextualDelete), for: .touchUpInside)
+        stack.addArrangedSubview(deleteBtn)
 
         reactionBar.addSubview(stack)
         reactionOverlay.addSubview(reactionBar)

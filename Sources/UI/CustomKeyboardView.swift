@@ -20,6 +20,9 @@ final class CustomKeyboardView: UIView {
 
     private var deleteRepeatTimer: Timer?
     private var isPanningScroll = false
+    private let t9PopupBar = UIStackView()
+    private var t9PopupChars: [String] = []
+    private var t9PopupIndex = 0
 
     private var mode: LayoutMode
     private var isShifted = false
@@ -92,6 +95,25 @@ final class CustomKeyboardView: UIView {
         addSubview(shortcutBar)
         addSubview(keysContainer)
 
+        t9PopupBar.axis = .horizontal
+        t9PopupBar.spacing = 4
+        t9PopupBar.distribution = .fillEqually
+        t9PopupBar.isHidden = true
+        t9PopupBar.backgroundColor = Theme.isDark ? UIColor(white: 0.16, alpha: 0.96) : UIColor(white: 1.0, alpha: 0.96)
+        t9PopupBar.layer.cornerRadius = 8
+        t9PopupBar.layer.shadowColor = UIColor.black.cgColor
+        t9PopupBar.layer.shadowOpacity = 0.2
+        t9PopupBar.layer.shadowRadius = 4
+        t9PopupBar.layer.shadowOffset = CGSize(width: 0, height: 2)
+        t9PopupBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(t9PopupBar)
+        NSLayoutConstraint.activate([
+            t9PopupBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            t9PopupBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            t9PopupBar.topAnchor.constraint(equalTo: topAnchor, constant: -38),
+            t9PopupBar.heightAnchor.constraint(equalToConstant: 34)
+        ])
+
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleKeyboardPan(_:)))
         pan.cancelsTouchesInView = false
         addGestureRecognizer(pan)
@@ -149,6 +171,54 @@ final class CustomKeyboardView: UIView {
         guard gesture.state == .began else { return }
         setMode(mode == .t9 ? .qwerty : .t9)
         buildShortcutBar()
+    }
+
+    @objc private func handleT9DigitLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard let btn = gesture.view as? UIButton,
+              let firstChar = btn.title(for: .normal)?.first,
+              let chars = t9Map[String(firstChar)], !chars.isEmpty else { return }
+        let list = Array(chars).map { isShifted ? String($0).uppercased() : String($0) }
+
+        if gesture.state == .began {
+            t9PopupChars = list
+            t9PopupIndex = 0
+            t9PopupBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for (idx, ch) in list.enumerated() {
+                let lbl = UILabel()
+                lbl.text = ch == " " ? "␣" : ch
+                lbl.textAlignment = .center
+                lbl.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+                lbl.layer.cornerRadius = 6
+                lbl.clipsToBounds = true
+                lbl.backgroundColor = idx == 0 ? Theme.waTealGreen : .clear
+                lbl.textColor = idx == 0 ? .white : (Theme.isDark ? .white : .black)
+                t9PopupBar.addArrangedSubview(lbl)
+            }
+            t9PopupBar.isHidden = false
+            bringSubviewToFront(t9PopupBar)
+        } else if gesture.state == .changed {
+            let loc = gesture.location(in: t9PopupBar)
+            let w = max(1, t9PopupBar.bounds.width)
+            let idx = min(max(0, Int((loc.x / w) * CGFloat(t9PopupChars.count))), t9PopupChars.count - 1)
+            if idx != t9PopupIndex {
+                t9PopupIndex = idx
+                for (i, v) in t9PopupBar.arrangedSubviews.enumerated() {
+                    if let lbl = v as? UILabel {
+                        lbl.backgroundColor = i == idx ? Theme.waTealGreen : .clear
+                        lbl.textColor = i == idx ? .white : (Theme.isDark ? .white : .black)
+                    }
+                }
+            }
+        } else if gesture.state == .ended {
+            t9PopupBar.isHidden = true
+            if t9PopupIndex < t9PopupChars.count {
+                onInsertText?(t9PopupChars[t9PopupIndex])
+            }
+            t9PopupChars = []
+        } else if gesture.state == .cancelled || gesture.state == .failed {
+            t9PopupBar.isHidden = true
+            t9PopupChars = []
+        }
     }
 
     private func buildShortcutBar() {
@@ -272,7 +342,8 @@ final class CustomKeyboardView: UIView {
             stack.spacing = 5
             stack.distribution = .fillEqually
             for (digit, sub) in row {
-                let title = "\(digit) \(sub)"
+                let shownSub = (digit != "*" && digit != "#" && isShifted) ? sub.uppercased() : sub
+                let title = "\(digit) \(shownSub)"
                 let keyBtn = makeKey(title: title, fontSize: 15) { [weak self] in
                     guard let self = self, !self.isPanningScroll else { return }
                     if digit == "*" {
@@ -293,6 +364,10 @@ final class CustomKeyboardView: UIView {
                     let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
                     delLP.minimumPressDuration = 0.35
                     keyBtn.addGestureRecognizer(delLP)
+                } else {
+                    let popLP = UILongPressGestureRecognizer(target: self, action: #selector(handleT9DigitLongPress(_:)))
+                    popLP.minimumPressDuration = 0.32
+                    keyBtn.addGestureRecognizer(popLP)
                 }
                 stack.addArrangedSubview(keyBtn)
             }

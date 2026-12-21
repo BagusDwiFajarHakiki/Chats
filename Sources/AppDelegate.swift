@@ -55,7 +55,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         let chatListVC = ChatListViewController()
         let nav = UINavigationController(rootViewController: chatListVC)
         applyNavBarStyle(nav.navigationBar)
-        setRootViewController(nav, animated: animated, isForward: true)
+        let shell = KeyboardShellViewController(navigationController: nav)
+        setRootViewController(shell, animated: animated, isForward: true)
     }
 
     private func setRootViewController(_ newVC: UIViewController, animated: Bool, isForward: Bool) {
@@ -121,7 +122,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         let navBar = UINavigationBar.appearance()
         applyNavBarStyle(navBar)
 
-        if let nav = window?.rootViewController as? UINavigationController {
+        if let shell = window?.rootViewController as? KeyboardShellViewController {
+            applyNavBarStyle(shell.navController.navigationBar)
+            shell.updateKeyboardVisibility()
+        } else if let nav = window?.rootViewController as? UINavigationController {
             applyNavBarStyle(nav.navigationBar)
         }
     }

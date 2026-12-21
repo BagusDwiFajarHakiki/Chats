@@ -294,6 +294,7 @@ final class SettingsViewController: UITableViewController {
             let prefix = (Theme.keyboardMode == mode) ? "✓ " : ""
             sheet.addAction(UIAlertAction(title: "\(prefix)\(label)", style: .default) { [weak self] _ in
                 Theme.keyboardMode = mode
+                KeyboardShellViewController.shared?.updateKeyboardVisibility()
                 self?.tableView.reloadData()
             })
         }

@@ -26,6 +26,7 @@ final class ChatListViewController: UIViewController {
 
     private let customStatusBar = CustomStatusBarView(title: "Chats")
     private var dockedKeyboard: CustomKeyboardView?
+    private var highlightedRow = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -51,7 +52,7 @@ final class ChatListViewController: UIViewController {
         navigationController?.setNavigationBarHidden(true, animated: false)
         isVisible = true
         customStatusBar.applyTheme()
-        dockedKeyboard?.applyTheme()
+        bindSharedKeyboard()
         MatrixService.shared.refreshCrossSigningState()
         if lastAppliedThemeDark != Theme.isDark {
             applyTheme()
@@ -288,72 +289,51 @@ final class ChatListViewController: UIViewController {
     }
 
     private func setupDockedKeyboardIfNeeded() {
-        guard Theme.keyboardMode != .system else { return }
-        let initial: CustomKeyboardView.LayoutMode = (Theme.keyboardMode == .t9) ? .t9 : .qwerty
-        let kb = CustomKeyboardView(initialMode: initial)
-        kb.translatesAutoresizingMaskIntoConstraints = false
-        kb.onInsertText = { [weak self] text in
-            guard let self = self else { return }
-            self.searchTextField.text = (self.searchTextField.text ?? "") + text
-            self.handleSearchTextChanged()
-        }
-        kb.onDeleteBackward = { [weak self] in
-            guard let self = self, var t = self.searchTextField.text, !t.isEmpty else { return }
-            t.removeLast()
-            self.searchTextField.text = t
-            self.handleSearchTextChanged()
-        }
-        kb.onReplaceLastCharacter = { [weak self] rep in
-            guard let self = self else { return }
-            var t = self.searchTextField.text ?? ""
-            if !t.isEmpty { t.removeLast() }
-            self.searchTextField.text = t + rep
-            self.handleSearchTextChanged()
-        }
+        // Menggunakan KeyboardShellViewController.shared tunggal (ala iPod) agar keyboard tetap diam saat transisi
+        bindSharedKeyboard()
+    }
+
+    private func bindSharedKeyboard() {
+        guard let shell = KeyboardShellViewController.shared else { return }
+        shell.updateKeyboardVisibility()
+        let kb = shell.keyboardView
+        kb.onInsertText = { _ in }
+        kb.onDeleteBackward = { _ in }
+        kb.onReplaceLastCharacter = { _ in }
         kb.onReturn = { [weak self] in
-            guard let self = self, let first = self.activeRooms.first else { return }
-            let vc = ChatRoomViewController(room: first)
-            self.navigationController?.pushViewController(vc, animated: true)
+            self?.openHighlightedChat()
         }
-        kb.onShortcutBack = { [weak self] in
-            guard let self = self else { return }
-            self.searchTextField.text = ""
-            self.handleSearchTextChanged()
-        }
+        kb.onShortcutBack = { _ in }
         kb.onShortcutSettings = { [weak self] in
             guard let self = self else { return }
             self.navigationController?.setNavigationBarHidden(false, animated: false)
             self.navigationController?.pushViewController(SettingsViewController(), animated: true)
         }
         kb.onShortcutSelect = { [weak self] in
-            guard let self = self, let first = self.activeRooms.first else { return }
-            let vc = ChatRoomViewController(room: first)
-            self.navigationController?.pushViewController(vc, animated: true)
+            self?.openHighlightedChat()
         }
         kb.onScrollUp = { [weak self] in
-            guard let self = self else { return }
-            let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 140)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            self?.moveHighlight(delta: -1)
         }
         kb.onScrollDown = { [weak self] in
-            guard let self = self else { return }
-            let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
-            let nextY = min(maxY, self.tableView.contentOffset.y + 140)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            self?.moveHighlight(delta: 1)
         }
-        kb.onToggleMode = { newMode in
-            Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
+    }
+
+    private func moveHighlight(delta: Int) {
+        guard !activeRooms.isEmpty else { return }
+        highlightedRow = min(max(0, highlightedRow + delta), activeRooms.count - 1)
+        let ip = IndexPath(row: highlightedRow, section: 1)
+        if ip.row < tableView.numberOfRows(inSection: 1) {
+            tableView.selectRow(at: ip, animated: true, scrollPosition: .middle)
         }
-        view.addSubview(kb)
-        dockedKeyboard = kb
-        NSLayoutConstraint.activate([
-            kb.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            kb.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            kb.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            kb.heightAnchor.constraint(equalToConstant: 186)
-        ])
-        tableView.contentInset.bottom = 186
-        tableView.scrollIndicatorInsets.bottom = 186
+    }
+
+    private func openHighlightedChat() {
+        guard !activeRooms.isEmpty else { return }
+        let idx = min(max(0, highlightedRow), activeRooms.count - 1)
+        let vc = ChatRoomViewController(room: activeRooms[idx])
+        navigationController?.pushViewController(vc, animated: true)
     }
 
     private func registerNotifications() {
