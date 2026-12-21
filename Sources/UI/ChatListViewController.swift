@@ -25,6 +25,7 @@ final class ChatListViewController: UIViewController {
     override var prefersStatusBarHidden: Bool { return true }
 
     private let customStatusBar = CustomStatusBarView(title: "Chats")
+    private var dockedKeyboard: CustomKeyboardView?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -39,6 +40,7 @@ final class ChatListViewController: UIViewController {
             customStatusBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             customStatusBar.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
+        setupDockedKeyboardIfNeeded()
         registerNotifications()
         applyTheme()
         reloadRooms()
@@ -46,7 +48,10 @@ final class ChatListViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
         isVisible = true
+        customStatusBar.applyTheme()
+        dockedKeyboard?.applyTheme()
         MatrixService.shared.refreshCrossSigningState()
         if lastAppliedThemeDark != Theme.isDark {
             applyTheme()
@@ -87,6 +92,8 @@ final class ChatListViewController: UIViewController {
         tableView.separatorColor = Theme.separatorColor
         verificationBanner.backgroundColor = Theme.warningBackground
         verificationBanner.setTitleColor(Theme.warningText, for: .normal)
+        customStatusBar.applyTheme()
+        dockedKeyboard?.applyTheme()
         applySearchFieldTheme()
         tableView.reloadData()
     }
@@ -246,7 +253,7 @@ final class ChatListViewController: UIViewController {
         bannerHeightConstraint = heightConstraint
 
         NSLayoutConstraint.activate([
-            verificationBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            verificationBanner.topAnchor.constraint(equalTo: view.topAnchor, constant: 24),
             verificationBanner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             verificationBanner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             heightConstraint
@@ -278,6 +285,70 @@ final class ChatListViewController: UIViewController {
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+    }
+
+    private func setupDockedKeyboardIfNeeded() {
+        guard Theme.keyboardMode != .system else { return }
+        let initial: CustomKeyboardView.LayoutMode = (Theme.keyboardMode == .t9) ? .t9 : .qwerty
+        let kb = CustomKeyboardView(initialMode: initial)
+        kb.translatesAutoresizingMaskIntoConstraints = false
+        kb.onInsertText = { [weak self] text in
+            guard let self = self else { return }
+            self.searchTextField.text = (self.searchTextField.text ?? "") + text
+            self.handleSearchTextChanged()
+        }
+        kb.onDeleteBackward = { [weak self] in
+            guard let self = self, var t = self.searchTextField.text, !t.isEmpty else { return }
+            t.removeLast()
+            self.searchTextField.text = t
+            self.handleSearchTextChanged()
+        }
+        kb.onReplaceLastCharacter = { [weak self] rep in
+            guard let self = self else { return }
+            var t = self.searchTextField.text ?? ""
+            if !t.isEmpty { t.removeLast() }
+            self.searchTextField.text = t + rep
+            self.handleSearchTextChanged()
+        }
+        kb.onReturn = { [weak self] in
+            guard let self = self, let first = self.activeRooms.first else { return }
+            let vc = ChatRoomViewController(room: first)
+            self.navigationController?.pushViewController(vc, animated: true)
+        }
+        kb.onShortcutBack = { [weak self] in
+            guard let self = self else { return }
+            self.searchTextField.text = ""
+            self.handleSearchTextChanged()
+        }
+        kb.onShortcutSettings = { [weak self] in
+            guard let self = self else { return }
+            self.navigationController?.setNavigationBarHidden(false, animated: false)
+            self.navigationController?.pushViewController(SettingsViewController(), animated: true)
+        }
+        kb.onScrollUp = { [weak self] in
+            guard let self = self else { return }
+            let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 140)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+        }
+        kb.onScrollDown = { [weak self] in
+            guard let self = self else { return }
+            let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
+            let nextY = min(maxY, self.tableView.contentOffset.y + 140)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+        }
+        kb.onToggleMode = { newMode in
+            Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
+        }
+        view.addSubview(kb)
+        dockedKeyboard = kb
+        NSLayoutConstraint.activate([
+            kb.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            kb.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            kb.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            kb.heightAnchor.constraint(equalToConstant: 186)
+        ])
+        tableView.contentInset.bottom = 186
+        tableView.scrollIndicatorInsets.bottom = 186
     }
 
     private func registerNotifications() {

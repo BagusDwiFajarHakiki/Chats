@@ -103,22 +103,104 @@ final class ChatRoomViewController: UIViewController {
         NotificationCenter.default.removeObserver(self)
     }
 
+    override var prefersStatusBarHidden: Bool { return true }
+
+    private let customStatusBar = CustomStatusBarView(title: "")
+    private var dockedKeyboard: CustomKeyboardView?
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        navigationController?.setNavigationBarHidden(true, animated: false)
         setupNormalHeader()
         setupTableView()
         setupComposer()
         setupFloatingDatePill()
         setupScrollToBottomButton()
         setupReactionOverlay()
+        customStatusBar.setTitle(MatrixService.shared.displayName(for: room))
+        customStatusBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(customStatusBar)
+        NSLayoutConstraint.activate([
+            customStatusBar.topAnchor.constraint(equalTo: view.topAnchor),
+            customStatusBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            customStatusBar.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        setupDockedKeyboardIfNeeded()
         setupObservers()
         applyTheme()
+        customStatusBar.applyTheme()
         setupAggregationListeners()
         updateActionButtonAppearance()
 
         DispatchQueue.main.async { [weak self] in
             self?.setupTimeline()
         }
+    }
+
+    private func setupDockedKeyboardIfNeeded() {
+        guard Theme.keyboardMode != .system else { return }
+        let initial: CustomKeyboardView.LayoutMode = (Theme.keyboardMode == .t9) ? .t9 : .qwerty
+        let kb = CustomKeyboardView(initialMode: initial)
+        kb.translatesAutoresizingMaskIntoConstraints = false
+        kb.onInsertText = { [weak self] text in
+            guard let self = self else { return }
+            self.textView.text = (self.textView.text ?? "") + text
+            self.textViewDidChange(self.textView)
+        }
+        kb.onDeleteBackward = { [weak self] in
+            guard let self = self, var t = self.textView.text, !t.isEmpty else { return }
+            t.removeLast()
+            self.textView.text = t
+            self.textViewDidChange(self.textView)
+        }
+        kb.onReplaceLastCharacter = { [weak self] rep in
+            guard let self = self else { return }
+            var t = self.textView.text ?? ""
+            if !t.isEmpty { t.removeLast() }
+            self.textView.text = t + rep
+            self.textViewDidChange(self.textView)
+        }
+        kb.onReturn = { [weak self] in
+            self?.handleActionButtonTap()
+        }
+        kb.onShortcutBack = { [weak self] in
+            self?.navigationController?.popViewController(animated: true)
+        }
+        kb.onShortcutSettings = { [weak self] in
+            guard let self = self else { return }
+            self.navigationController?.setNavigationBarHidden(false, animated: false)
+            self.navigationController?.pushViewController(SettingsViewController(), animated: true)
+        }
+        kb.onScrollUp = { [weak self] in
+            guard let self = self else { return }
+            let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 180)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+        }
+        kb.onScrollDown = { [weak self] in
+            guard let self = self else { return }
+            let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
+            let nextY = min(maxY, self.tableView.contentOffset.y + 180)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+        }
+        kb.onToggleMode = { newMode in
+            Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
+        }
+        view.addSubview(kb)
+        dockedKeyboard = kb
+        NSLayoutConstraint.activate([
+            kb.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            kb.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            kb.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            kb.heightAnchor.constraint(equalToConstant: 186)
+        ])
+        composerBottomConstraint?.constant = -186
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        customStatusBar.applyTheme()
+        dockedKeyboard?.applyTheme()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -588,45 +670,8 @@ final class ChatRoomViewController: UIViewController {
         textView.inputAssistantItem.leadingBarButtonGroups = []
         textView.inputAssistantItem.trailingBarButtonGroups = []
         if Theme.keyboardMode != .system {
-            let initial: CustomKeyboardView.LayoutMode = (Theme.keyboardMode == .t9) ? .t9 : .qwerty
-            let customKB = CustomKeyboardView(initialMode: initial)
-            customKB.onInsertText = { [weak self] text in
-                guard let self = self else { return }
-                self.textView.insertText(text)
-            }
-            customKB.onDeleteBackward = { [weak self] in
-                self?.textView.deleteBackward()
-            }
-            customKB.onReplaceLastCharacter = { [weak self] replacement in
-                guard let self = self else { return }
-                self.textView.deleteBackward()
-                self.textView.insertText(replacement)
-            }
-            customKB.onReturn = { [weak self] in
-                self?.handleActionButtonTap()
-            }
-            customKB.onShortcutBack = { [weak self] in
-                self?.navigationController?.popViewController(animated: true)
-            }
-            customKB.onShortcutSettings = { [weak self] in
-                guard let self = self else { return }
-                self.navigationController?.pushViewController(SettingsViewController(), animated: true)
-            }
-            customKB.onScrollUp = { [weak self] in
-                guard let self = self else { return }
-                let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 180)
-                self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
-            }
-            customKB.onScrollDown = { [weak self] in
-                guard let self = self else { return }
-                let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
-                let nextY = min(maxY, self.tableView.contentOffset.y + 180)
-                self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
-            }
-            customKB.onToggleMode = { newMode in
-                Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
-            }
-            textView.inputView = customKB
+            // Gunakan view kosong sebagai inputView agar keyboard sistem/Gboard tidak menutupi CustomKeyboardView yang selalu tampil di bawah
+            textView.inputView = UIView(frame: .zero)
         }
         textView.delegate = self
         textView.translatesAutoresizingMaskIntoConstraints = false
@@ -659,7 +704,7 @@ final class ChatRoomViewController: UIViewController {
         textViewHeightConstraint = tvHeight
 
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: contextBarView.topAnchor),
@@ -1365,6 +1410,7 @@ final class ChatRoomViewController: UIViewController {
             self.tableView.reloadData()
             switch response {
             case .success:
+                MatrixService.shared.recordOutgoingLastMessage(event: localEcho, in: self.room.roomId)
                 NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
             case .failure(let error):
                 self.showAlert(title: "Pesan Gagal Terkirim", message: error.localizedDescription)
@@ -2907,6 +2953,21 @@ private final class MessageBubbleCell: UITableViewCell {
         let viewOnceOpened = MatrixService.shared.hasOpenedViewOnce(eventId: event.eventId)
 
         if isSticker {
+            if MatrixService.shared.isMediaKnownFailed(for: event) {
+                messageImageView.isHidden = true
+                imageHeightConstraint?.isActive = false
+                imageWidthConstraint?.isActive = false
+                bubbleView.backgroundColor = Theme.waIncomingBubble
+                noticeIconView.isHidden = false
+                noticeIconView.image = IconFactory.stickerIcon(size: 15, color: Theme.secondaryText)
+                noticeIconView.tintColor = Theme.secondaryText
+                textRowStack.isHidden = false
+                messageLabel.isHidden = false
+                messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                messageLabel.textColor = Theme.secondaryText
+                messageLabel.text = "Stiker"
+                return
+            }
             bubbleView.backgroundColor = .clear
             bubbleView.layer.shadowOpacity = 0
             messageImageView.isHidden = false
@@ -2960,6 +3021,21 @@ private final class MessageBubbleCell: UITableViewCell {
                 }
                 textRowStack.isHidden = true
                 messageLabel.isHidden = true
+                return
+            }
+
+            if MatrixService.shared.isMediaKnownFailed(for: event) {
+                messageImageView.isHidden = true
+                imageHeightConstraint?.isActive = false
+                imageWidthConstraint?.isActive = false
+                noticeIconView.isHidden = false
+                noticeIconView.image = IconFactory.camera(size: 15, color: Theme.secondaryText)
+                noticeIconView.tintColor = Theme.secondaryText
+                textRowStack.isHidden = false
+                messageLabel.isHidden = false
+                messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                messageLabel.textColor = Theme.secondaryText
+                messageLabel.text = "Foto"
                 return
             }
 

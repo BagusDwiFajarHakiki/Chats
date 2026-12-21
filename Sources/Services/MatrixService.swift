@@ -1891,6 +1891,18 @@ final class MatrixService {
         }
     }
 
+    func recordOutgoingLastMessage(event: MXEvent?, in roomId: String) {
+        if let myId = session?.myUserId {
+            cachedLastSenders[roomId] = myId
+        }
+        if let event = event {
+            if let eid = event.eventId, !eid.isEmpty {
+                cachedLastEventIds[roomId] = eid
+            }
+            cachedLastPreviews[roomId] = formatEventPreview(event)
+        }
+    }
+
     private func decodeImageData(at fileURL: URL) -> UIImage? {
         guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
             return nil
@@ -1905,6 +1917,22 @@ final class MatrixService {
             return img
         }
         return nil
+    }
+
+    func isMediaKnownFailed(for event: MXEvent) -> Bool {
+        if let eid = event.eventId, failedMediaKeys.contains(eid) {
+            return true
+        }
+        let content = event.content ?? [:]
+        if let fileDict = content["file"] as? [AnyHashable: Any],
+           let url = fileDict["url"] as? String,
+           url.contains("local.beeper.com") {
+            return true
+        }
+        if let url = content["url"] as? String, url.contains("local.beeper.com") {
+            return true
+        }
+        return false
     }
 
     func loadImage(for event: MXEvent, completion: @escaping (UIImage?) -> Void) {
