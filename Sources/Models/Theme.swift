@@ -248,6 +248,24 @@ enum Theme {
         UIColor(red: 63/255, green: 81/255, blue: 181/255, alpha: 1)
     ]
 
+    enum KeyboardMode: Int {
+        case system = 0
+        case qwerty = 1
+        case t9 = 2
+    }
+
+    private static let keyboardModeKey = "chats_keyboard_mode"
+
+    static var keyboardMode: KeyboardMode {
+        get {
+            let raw = UserDefaults.standard.integer(forKey: keyboardModeKey)
+            return KeyboardMode(rawValue: raw) ?? .system
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: keyboardModeKey)
+        }
+    }
+
     static func avatarColor(for identifier: String) -> UIColor {
         let hash = abs(identifier.hashValue)
         return avatarPalette[hash % avatarPalette.count]

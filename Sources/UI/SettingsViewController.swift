@@ -59,7 +59,7 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .account: return 4
-        case .appearance: return 2
+        case .appearance: return 3
         case .chatsBehavior: return 1
         case .session: return 2
         }
@@ -151,9 +151,17 @@ final class SettingsViewController: UITableViewController {
                 cell.textLabel?.text = "Tema Tampilan"
                 cell.detailTextLabel?.text = Theme.currentThemeMode.title
                 cell.accessoryType = .disclosureIndicator
-            } else {
+            } else if indexPath.row == 1 {
                 cell.textLabel?.text = "Ukuran Teks"
                 cell.detailTextLabel?.text = Theme.currentFontScale.title
+                cell.accessoryType = .disclosureIndicator
+            } else {
+                cell.textLabel?.text = "Mode Keyboard"
+                switch Theme.keyboardMode {
+                case .system: cell.detailTextLabel?.text = "Sistem (Gboard)"
+                case .qwerty: cell.detailTextLabel?.text = "Kustom QWERTY"
+                case .t9: cell.detailTextLabel?.text = "Kustom T9"
+                }
                 cell.accessoryType = .disclosureIndicator
             }
 
@@ -188,6 +196,8 @@ final class SettingsViewController: UITableViewController {
                 pickThemeMode()
             } else if indexPath.row == 1 {
                 pickFontScale()
+            } else {
+                pickKeyboardMode()
             }
 
         case .session:
@@ -267,6 +277,24 @@ final class SettingsViewController: UITableViewController {
         for mode in Theme.ThemeMode.allCases {
             sheet.addAction(UIAlertAction(title: mode.title, style: .default) { _ in
                 Theme.currentThemeMode = mode
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Batal", style: .cancel))
+        present(sheet, animated: true)
+    }
+
+    private func pickKeyboardMode() {
+        let sheet = UIAlertController(title: "Mode Keyboard", message: nil, preferredStyle: .actionSheet)
+        let options: [(String, Theme.KeyboardMode)] = [
+            ("Sistem (Gboard)", .system),
+            ("Kustom QWERTY", .qwerty),
+            ("Kustom T9", .t9)
+        ]
+        for (label, mode) in options {
+            let prefix = (Theme.keyboardMode == mode) ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: "\(prefix)\(label)", style: .default) { [weak self] _ in
+                Theme.keyboardMode = mode
+                self?.tableView.reloadData()
             })
         }
         sheet.addAction(UIAlertAction(title: "Batal", style: .cancel))

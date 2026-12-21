@@ -587,6 +587,36 @@ final class ChatRoomViewController: UIViewController {
         textView.smartInsertDeleteType = .no
         textView.inputAssistantItem.leadingBarButtonGroups = []
         textView.inputAssistantItem.trailingBarButtonGroups = []
+        if Theme.keyboardMode != .system {
+            let initial: CustomKeyboardView.LayoutMode = (Theme.keyboardMode == .t9) ? .t9 : .qwerty
+            let customKB = CustomKeyboardView(initialMode: initial)
+            customKB.onInsertText = { [weak self] text in
+                guard let self = self else { return }
+                self.textView.insertText(text)
+            }
+            customKB.onDeleteBackward = { [weak self] in
+                self?.textView.deleteBackward()
+            }
+            customKB.onReplaceLastCharacter = { [weak self] replacement in
+                guard let self = self else { return }
+                self.textView.deleteBackward()
+                self.textView.insertText(replacement)
+            }
+            customKB.onReturn = { [weak self] in
+                self?.handleActionButtonTap()
+            }
+            customKB.onShortcutBack = { [weak self] in
+                self?.navigationController?.popViewController(animated: true)
+            }
+            customKB.onShortcutSettings = { [weak self] in
+                guard let self = self else { return }
+                self.navigationController?.pushViewController(SettingsViewController(), animated: true)
+            }
+            customKB.onToggleMode = { newMode in
+                Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
+            }
+            textView.inputView = customKB
+        }
         textView.delegate = self
         textView.translatesAutoresizingMaskIntoConstraints = false
 
