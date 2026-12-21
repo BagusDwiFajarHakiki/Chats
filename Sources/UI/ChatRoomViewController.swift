@@ -2812,13 +2812,13 @@ private final class MessageBubbleCell: UITableViewCell {
             messageLabel.textColor = Theme.secondaryText
             noticeIconView.isHidden = false
             if event.decryptionError != nil {
-                noticeIconView.image = IconFactory.lock(size: 15, color: Theme.secondaryText)
+                noticeIconView.image = IconFactory.lock(size: 14, color: Theme.secondaryText)
                 noticeIconView.tintColor = Theme.secondaryText
-                messageLabel.text = "Pesan terenkripsi. Menunggu kunci/sinkronisasi. Pastikan verifikasi & Recovery Key aktif, lalu buka ulang chat ini."
+                messageLabel.text = "Pesan terenkripsi"
             } else {
-                noticeIconView.image = IconFactory.clock(size: 15, color: Theme.secondaryText)
+                noticeIconView.image = IconFactory.clock(size: 14, color: Theme.secondaryText)
                 noticeIconView.tintColor = Theme.secondaryText
-                messageLabel.text = "Mendekripsi pesan…"
+                messageLabel.text = "Mendekripsi…"
             }
         } else {
             configureDecryptedContent(event, isPlayingAudio: isPlayingAudio, senderName: senderName)
@@ -2886,13 +2886,18 @@ private final class MessageBubbleCell: UITableViewCell {
                     self.loadedImage = img
                     self.messageImageView.image = img
                 } else {
-                    self.messageImageView.backgroundColor = UIColor(white: 0.92, alpha: 1)
-                    let err = MatrixService.shared.lastMediaError
+                    self.messageImageView.isHidden = true
+                    self.imageHeightConstraint?.isActive = false
+                    self.imageWidthConstraint?.isActive = false
+                    self.bubbleView.backgroundColor = Theme.incomingBubble
+                    self.noticeIconView.isHidden = false
+                    self.noticeIconView.image = IconFactory.stickerIcon(size: 15, color: Theme.secondaryText)
+                    self.noticeIconView.tintColor = Theme.secondaryText
                     self.textRowStack.isHidden = false
                     self.messageLabel.isHidden = false
-                    self.messageLabel.font = UIFont.systemFont(ofSize: 10)
-                    self.messageLabel.textColor = .systemRed
-                    self.messageLabel.text = err.isEmpty ? "Gagal muat stiker" : err
+                    self.messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                    self.messageLabel.textColor = Theme.secondaryText
+                    self.messageLabel.text = "Stiker"
                 }
             }
             return
@@ -2942,12 +2947,17 @@ private final class MessageBubbleCell: UITableViewCell {
                     self.loadedImage = img
                     self.messageImageView.image = img
                 } else {
-                    let err = MatrixService.shared.lastMediaError
+                    self.messageImageView.isHidden = true
+                    self.imageHeightConstraint?.isActive = false
+                    self.imageWidthConstraint?.isActive = false
+                    self.noticeIconView.isHidden = false
+                    self.noticeIconView.image = IconFactory.camera(size: 15, color: Theme.secondaryText)
+                    self.noticeIconView.tintColor = Theme.secondaryText
                     self.textRowStack.isHidden = false
                     self.messageLabel.isHidden = false
-                    self.messageLabel.font = UIFont.systemFont(ofSize: 10)
-                    self.messageLabel.textColor = .systemRed
-                    self.messageLabel.text = err.isEmpty ? "Gagal muat foto" : err
+                    self.messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                    self.messageLabel.textColor = Theme.secondaryText
+                    self.messageLabel.text = "Foto"
                 }
             }
 
@@ -3061,6 +3071,31 @@ private final class MessageBubbleCell: UITableViewCell {
             let rawName = !contentFilename.isEmpty ? contentFilename : body
             let fileName = rawName.isEmpty ? "Berkas" : rawName
             let ext = URL(fileURLWithPath: fileName).pathExtension.uppercased()
+            let isContact = ext == "VCF" || mime.contains("vcard")
+            if isContact {
+                let contactName = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+                noticeIconView.isHidden = false
+                noticeIconView.image = IconFactory.phone(size: 16, color: Theme.waTealGreen)
+                noticeIconView.tintColor = Theme.waTealGreen
+                let combined = NSMutableAttributedString(
+                    string: contactName.isEmpty ? "Kontak" : contactName,
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize, weight: .medium),
+                        .foregroundColor: Theme.primaryText
+                    ]
+                )
+                combined.append(NSAttributedString(
+                    string: "\nKontak WhatsApp",
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: max(11, Theme.currentFontScale.messageFontSize - 3), weight: .regular),
+                        .foregroundColor: Theme.secondaryText
+                    ]
+                ))
+                textRowStack.isHidden = false
+                messageLabel.isHidden = false
+                messageLabel.attributedText = combined
+                return
+            }
             let sizeBytes = (info?["size"] as? Int64) ?? Int64((info?["size"] as? Int) ?? 0)
             let sizeText: String
             if sizeBytes >= 1_048_576 {
@@ -3096,6 +3131,32 @@ private final class MessageBubbleCell: UITableViewCell {
             let combined = NSMutableAttributedString(attributedString: titleAttr)
             if !metaLine.isEmpty { combined.append(subAttr) }
 
+            textRowStack.isHidden = false
+            messageLabel.isHidden = false
+            messageLabel.attributedText = combined
+            return
+        }
+
+        if msgType == "m.location" {
+            let title = "Lokasi"
+            let subtitle = body.isEmpty ? "Lihat di WhatsApp/Beeper" : body
+            noticeIconView.isHidden = false
+            noticeIconView.image = IconFactory.pin(size: 16, color: Theme.waTealGreen)
+            noticeIconView.tintColor = Theme.waTealGreen
+            let combined = NSMutableAttributedString(
+                string: title,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize, weight: .medium),
+                    .foregroundColor: Theme.primaryText
+                ]
+            )
+            combined.append(NSAttributedString(
+                string: "\n\(subtitle)",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: max(11, Theme.currentFontScale.messageFontSize - 3), weight: .regular),
+                    .foregroundColor: Theme.secondaryText
+                ]
+            ))
             textRowStack.isHidden = false
             messageLabel.isHidden = false
             messageLabel.attributedText = combined

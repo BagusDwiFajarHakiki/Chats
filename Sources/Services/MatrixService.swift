@@ -33,6 +33,7 @@ final class MatrixService {
     private let imageCache = NSCache<NSString, UIImage>()
     private var avatarCache: [String: UIImage] = [:]
     private let mediaURLCache = NSCache<NSString, NSURL>()
+    private var failedMediaKeys = Set<String>()
     private(set) var lastMediaError: String = ""
     private var resolvedAvatarUrls: [String: String] = [:]
     private var resolvedUserAvatarUrls: [String: String] = [:]
@@ -1522,8 +1523,32 @@ final class MatrixService {
         case "m.image": return "Foto"
         case "m.audio": return "Pesan suara"
         case "m.video": return "Video"
-        case "m.file": return body.isEmpty ? "Berkas" : "Berkas: \(body)"
-        default: return body.isEmpty ? "Pesan" : stripReplyFallback(from: body)
+        case "m.location": return "Lokasi"
+        case "m.file":
+            let ext = URL(fileURLWithPath: body).pathExtension.uppercased()
+            if ext == "VCF" || mime.contains("vcard") {
+                let name = URL(fileURLWithPath: body).deletingPathExtension().lastPathComponent
+                return name.isEmpty ? "Kontak" : "Kontak: \(name)"
+            }
+            return body.isEmpty ? "Berkas" : body
+        default:
+            var text = body.isEmpty ? "Pesan" : stripReplyFallback(from: body)
+            if text.lowercased().contains("forwarded message") {
+                text = text
+                    .replacingOccurrences(of: "> Forwarded message\n", with: "", options: [.caseInsensitive])
+                    .replacingOccurrences(of: "Forwarded message:\n", with: "", options: [.caseInsensitive])
+                    .replacingOccurrences(of: "Forwarded message\n", with: "", options: [.caseInsensitive])
+                    .replacingOccurrences(of: "Forwarded message:", with: "", options: [.caseInsensitive])
+                    .replacingOccurrences(of: "Forwarded message", with: "", options: [.caseInsensitive])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                while let first = text.unicodeScalars.first {
+                    let v = first.value
+                    let isArrow = (v >= 0x2190 && v <= 0x21FF) || (v >= 0x27F0 && v <= 0x27FF) || (v >= 0x2900 && v <= 0x297F) || (v >= 0x2B00 && v <= 0x2BFF) || first == ">" || first == "»" || first == "›" || first == "•" || first == " " || first == "\n" || first == "\t"
+                    if isArrow { text.unicodeScalars.removeFirst() } else { break }
+                }
+                return text.isEmpty ? "Pesan terusan" : text
+            }
+            return text
         }
     }
 
@@ -1888,6 +1913,10 @@ final class MatrixService {
             completion(cached)
             return
         }
+        if let eid = event.eventId, failedMediaKeys.contains(eid) {
+            completion(nil)
+            return
+        }
 
         loadMediaFile(for: event) { [weak self] fileURL in
             if let fileURL = fileURL {
@@ -1903,7 +1932,10 @@ final class MatrixService {
                     self?.mediaURLCache.removeObject(forKey: cacheKey)
                     self?.downloadMediaDirectlyBypassingSDK(for: event) { directURL in
                         guard let directURL = directURL else {
-                            DispatchQueue.main.async { completion(nil) }
+                            DispatchQueue.main.async {
+                                if let eid = event.eventId { self?.failedMediaKeys.insert(eid) }
+                                completion(nil)
+                            }
                             return
                         }
                         DispatchQueue.global(qos: .userInitiated).async {
