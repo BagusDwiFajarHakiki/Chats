@@ -28,6 +28,21 @@ final class KeyboardShellViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = Theme.screenBackground
 
+        if let icon = Self.loadAppIcon() {
+            let iconView = UIImageView(image: icon)
+            iconView.contentMode = .scaleAspectFit
+            iconView.layer.cornerRadius = 18
+            iconView.clipsToBounds = true
+            iconView.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(iconView)
+            NSLayoutConstraint.activate([
+                iconView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                iconView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -93),
+                iconView.widthAnchor.constraint(equalToConstant: 84),
+                iconView.heightAnchor.constraint(equalToConstant: 84)
+            ])
+        }
+
         addChild(navController)
         let navView = navController.view!
         navView.translatesAutoresizingMaskIntoConstraints = false
@@ -56,6 +71,22 @@ final class KeyboardShellViewController: UIViewController {
             Theme.keyboardMode = (newMode == .t9) ? .t9 : .qwerty
         }
         updateKeyboardVisibility()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        view.backgroundColor = Theme.screenBackground
+        keyboardView.applyTheme()
+    }
+
+    private static func loadAppIcon() -> UIImage? {
+        if let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any],
+           let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+           let files = primary["CFBundleIconFiles"] as? [String],
+           let last = files.last {
+            return UIImage(named: last)
+        }
+        return UIImage(named: "AppIcon")
     }
 
     func updateKeyboardVisibility() {

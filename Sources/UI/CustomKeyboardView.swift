@@ -100,6 +100,11 @@ final class CustomKeyboardView: UIView {
         rebuildKeys()
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyTheme()
+    }
+
     private func setupUI() {
         autoresizingMask = [.flexibleWidth]
         backgroundColor = Theme.isDark ? UIColor(white: 0.12, alpha: 1) : UIColor(red: 209/255, green: 213/255, blue: 219/255, alpha: 1)
