@@ -2889,7 +2889,7 @@ private final class MessageBubbleCell: UITableViewCell {
                     self.messageImageView.isHidden = true
                     self.imageHeightConstraint?.isActive = false
                     self.imageWidthConstraint?.isActive = false
-                    self.bubbleView.backgroundColor = Theme.incomingBubble
+                    self.bubbleView.backgroundColor = Theme.waIncomingBubble
                     self.noticeIconView.isHidden = false
                     self.noticeIconView.image = IconFactory.stickerIcon(size: 15, color: Theme.secondaryText)
                     self.noticeIconView.tintColor = Theme.secondaryText
