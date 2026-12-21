@@ -727,6 +727,31 @@ enum IconFactory {
         }
     }
 
+    static func shift(filled: Bool, size: CGFloat = 13, color: UIColor = Theme.primaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: w * 0.50, y: h * 0.14))
+            path.addLine(to: CGPoint(x: w * 0.86, y: h * 0.54))
+            path.addLine(to: CGPoint(x: w * 0.65, y: h * 0.54))
+            path.addLine(to: CGPoint(x: w * 0.65, y: h * 0.84))
+            path.addLine(to: CGPoint(x: w * 0.35, y: h * 0.84))
+            path.addLine(to: CGPoint(x: w * 0.35, y: h * 0.54))
+            path.addLine(to: CGPoint(x: w * 0.14, y: h * 0.54))
+            path.close()
+            if filled {
+                ctx.setFillColor(color.cgColor)
+                path.fill()
+            } else {
+                ctx.setStrokeColor(color.cgColor)
+                ctx.setLineWidth(w * 0.11)
+                ctx.setLineJoin(.round)
+                path.stroke()
+            }
+        }
+    }
+
     private static func render(size: CGFloat, color: UIColor, draw: (CGContext, CGRect) -> Void) -> UIImage {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
         let img = renderer.image { context in
