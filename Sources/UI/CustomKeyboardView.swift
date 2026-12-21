@@ -65,13 +65,13 @@ final class CustomKeyboardView: UIView {
     }
 
     func applyTheme() {
-        backgroundColor = Theme.isDarkMode ? UIColor(white: 0.12, alpha: 1) : UIColor(red: 209/255, green: 213/255, blue: 219/255, alpha: 1)
+        backgroundColor = Theme.isDark ? UIColor(white: 0.12, alpha: 1) : UIColor(red: 209/255, green: 213/255, blue: 219/255, alpha: 1)
         rebuildKeys()
     }
 
     private func setupUI() {
         autoresizingMask = [.flexibleWidth]
-        backgroundColor = Theme.isDarkMode ? UIColor(white: 0.12, alpha: 1) : UIColor(red: 209/255, green: 213/255, blue: 219/255, alpha: 1)
+        backgroundColor = Theme.isDark ? UIColor(white: 0.12, alpha: 1) : UIColor(red: 209/255, green: 213/255, blue: 219/255, alpha: 1)
 
         shortcutBar.axis = .horizontal
         shortcutBar.spacing = 4
@@ -130,8 +130,8 @@ final class CustomKeyboardView: UIView {
         let btn = ActionButton(type: .system)
         btn.setTitle(title, for: .normal)
         btn.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
-        btn.setTitleColor(Theme.isDarkMode ? .white : Theme.waTealGreen, for: .normal)
-        btn.backgroundColor = Theme.isDarkMode ? UIColor(white: 0.22, alpha: 1) : UIColor(white: 1.0, alpha: 0.85)
+        btn.setTitleColor(Theme.isDark ? .white : Theme.waTealGreen, for: .normal)
+        btn.backgroundColor = Theme.isDark ? UIColor(white: 0.22, alpha: 1) : UIColor(white: 1.0, alpha: 0.85)
         btn.layer.cornerRadius = 6
         btn.onTap = action
         return btn
@@ -297,8 +297,8 @@ final class CustomKeyboardView: UIView {
         let btn = ActionButton(type: .system)
         btn.setTitle(title, for: .normal)
         btn.titleLabel?.font = UIFont.systemFont(ofSize: fontSize, weight: .regular)
-        btn.setTitleColor(Theme.isDarkMode ? .white : .black, for: .normal)
-        btn.backgroundColor = Theme.isDarkMode ? UIColor(white: 0.28, alpha: 1) : .white
+        btn.setTitleColor(Theme.isDark ? .white : .black, for: .normal)
+        btn.backgroundColor = Theme.isDark ? UIColor(white: 0.28, alpha: 1) : .white
         btn.layer.cornerRadius = 5
         btn.onTap = action
         return btn
@@ -308,8 +308,8 @@ final class CustomKeyboardView: UIView {
         let btn = ActionButton(type: .system)
         btn.setTitle(title, for: .normal)
         btn.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        btn.setTitleColor(Theme.isDarkMode ? .white : .black, for: .normal)
-        btn.backgroundColor = Theme.isDarkMode ? UIColor(white: 0.20, alpha: 1) : UIColor(red: 173/255, green: 179/255, blue: 188/255, alpha: 1)
+        btn.setTitleColor(Theme.isDark ? .white : .black, for: .normal)
+        btn.backgroundColor = Theme.isDark ? UIColor(white: 0.20, alpha: 1) : UIColor(red: 173/255, green: 179/255, blue: 188/255, alpha: 1)
         btn.layer.cornerRadius = 5
         btn.onTap = action
         return btn
