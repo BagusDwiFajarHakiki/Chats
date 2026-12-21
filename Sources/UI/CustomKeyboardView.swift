@@ -300,8 +300,19 @@ final class CustomKeyboardView: UIView {
     }
 
     @objc private func handleEmojiLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
-        setMode(.emoji)
+        guard let btn = gesture.view as? UIButton else { return }
+        if gesture.state == .began {
+            let rect = btn.convert(btn.bounds, to: self)
+            qwertyPopupView.text = "☺"
+            qwertyPopupView.center = CGPoint(x: rect.midX, y: rect.minY - 22)
+            qwertyPopupView.isHidden = false
+            bringSubviewToFront(qwertyPopupView)
+        } else if gesture.state == .ended {
+            qwertyPopupView.isHidden = true
+            setMode(.emoji)
+        } else if gesture.state == .cancelled || gesture.state == .failed {
+            qwertyPopupView.isHidden = true
+        }
     }
 
     @objc private func handleShiftLongPress(_ gesture: UILongPressGestureRecognizer) {

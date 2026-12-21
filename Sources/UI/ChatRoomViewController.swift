@@ -3638,15 +3638,16 @@ private final class MessageBubbleCell: UITableViewCell {
             let activeTextColor = Theme.isDark ? UIColor.white : Theme.waHeaderGreen
             btn.setTitleColor(item.myUserHasReacted ? activeTextColor : Theme.primaryText, for: .normal)
             btn.backgroundColor = item.myUserHasReacted ? Theme.waOutgoingBubble : Theme.cardBackground
-            btn.layer.cornerRadius = showCount ? 11 : 12
+            btn.layer.cornerRadius = showCount ? 11 : 13
             btn.layer.borderWidth = 0.5
             btn.layer.borderColor = Theme.separatorColor.cgColor
             btn.contentEdgeInsets = showCount
                 ? UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
-                : UIEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
+                : .zero
             if !showCount {
-                btn.widthAnchor.constraint(equalToConstant: 24).isActive = true
-                btn.heightAnchor.constraint(equalToConstant: 24).isActive = true
+                btn.titleLabel?.textAlignment = .center
+                btn.widthAnchor.constraint(equalToConstant: 26).isActive = true
+                btn.heightAnchor.constraint(equalToConstant: 26).isActive = true
             }
             btn.accessibilityLabel = item.reaction
             btn.addTarget(self, action: #selector(handleReactionPillTap(_:)), for: .touchUpInside)
