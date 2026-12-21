@@ -64,6 +64,16 @@ final class ChatListViewController: UIViewController {
             updateSyncTitle()
             updateVerificationBanner()
         }
+        restoreHighlightIfNeeded()
+    }
+
+    private func restoreHighlightIfNeeded() {
+        guard !activeRooms.isEmpty else { return }
+        highlightedRow = min(max(0, highlightedRow), activeRooms.count - 1)
+        let ip = IndexPath(row: highlightedRow, section: 1)
+        if tableView.numberOfSections > 1, ip.row < tableView.numberOfRows(inSection: 1) {
+            tableView.selectRow(at: ip, animated: false, scrollPosition: .none)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -636,6 +646,16 @@ extension ChatListViewController: UITableViewDataSource, UITableViewDelegate {
         return cell
     }
 
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === tableView, scrollView.isDragging || scrollView.isDecelerating else { return }
+        guard !activeRooms.isEmpty, tableView.numberOfSections > 1 else { return }
+        let probePoint = CGPoint(x: tableView.bounds.midX, y: scrollView.contentOffset.y + tableView.contentInset.top + 48)
+        if let ip = tableView.indexPathForRow(at: probePoint), ip.section == 1, ip.row != highlightedRow {
+            highlightedRow = ip.row
+            tableView.selectRow(at: ip, animated: false, scrollPosition: .none)
+        }
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         view.endEditing(true)
@@ -919,6 +939,16 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         }
         cell.configure(with: rooms[indexPath.row], showPinBadge: false)
         return cell
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === tableView, scrollView.isDragging || scrollView.isDecelerating else { return }
+        guard !rooms.isEmpty else { return }
+        let probePoint = CGPoint(x: tableView.bounds.midX, y: scrollView.contentOffset.y + tableView.contentInset.top + 48)
+        if let ip = tableView.indexPathForRow(at: probePoint), ip.section == 0, ip.row != highlightedRow {
+            highlightedRow = ip.row
+            tableView.selectRow(at: ip, animated: false, scrollPosition: .none)
+        }
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {

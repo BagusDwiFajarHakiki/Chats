@@ -1347,7 +1347,10 @@ final class MatrixService {
             if Date().timeIntervalSince(lastCheck) > 8 {
                 lastReceiptCheckDates[room.roomId] = Date()
                 room.getEventReceipts(eid, sorted: false) { [weak self] receipts in
-                    guard let self = self, !receipts.isEmpty else { return }
+                    guard let self = self else { return }
+                    let myId = self.session?.myUserId?.lowercased()
+                    let otherReceipts = receipts.filter { ($0.userId?.lowercased() ?? "") != myId }
+                    guard !otherReceipts.isEmpty else { return }
                     let prev = self.cachedReadTimestamps[room.roomId] ?? 0
                     if resolvedTs > prev {
                         self.cachedReadTimestamps[room.roomId] = resolvedTs

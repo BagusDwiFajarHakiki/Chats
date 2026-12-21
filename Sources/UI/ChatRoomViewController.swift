@@ -180,14 +180,14 @@ final class ChatRoomViewController: UIViewController {
         }
         kb.onScrollUp = { [weak self] in
             guard let self = self else { return }
-            let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 180)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 120)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: false)
         }
         kb.onScrollDown = { [weak self] in
             guard let self = self else { return }
             let maxY = max(0, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
-            let nextY = min(maxY, self.tableView.contentOffset.y + 180)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: true)
+            let nextY = min(maxY, self.tableView.contentOffset.y + 120)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: nextY), animated: false)
         }
     }
 

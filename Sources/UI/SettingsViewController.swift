@@ -158,6 +158,11 @@ final class SettingsViewController: UITableViewController {
         cell.textLabel?.font = UIFont.systemFont(ofSize: 15)
         cell.textLabel?.textColor = Theme.primaryText
         cell.detailTextLabel?.font = UIFont.systemFont(ofSize: 14)
+        let selView = UIView()
+        selView.backgroundColor = Theme.isDark
+            ? Theme.waTealGreen.withAlphaComponent(0.32)
+            : Theme.waTealGreen.withAlphaComponent(0.14)
+        cell.selectedBackgroundView = selView
         cell.detailTextLabel?.textColor = Theme.secondaryText
 
         switch Section(rawValue: indexPath.section)! {
