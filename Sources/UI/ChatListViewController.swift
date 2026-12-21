@@ -325,6 +325,11 @@ final class ChatListViewController: UIViewController {
             self.navigationController?.setNavigationBarHidden(false, animated: false)
             self.navigationController?.pushViewController(SettingsViewController(), animated: true)
         }
+        kb.onShortcutSelect = { [weak self] in
+            guard let self = self, let first = self.activeRooms.first else { return }
+            let vc = ChatRoomViewController(room: first)
+            self.navigationController?.pushViewController(vc, animated: true)
+        }
         kb.onScrollUp = { [weak self] in
             guard let self = self else { return }
             let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 140)

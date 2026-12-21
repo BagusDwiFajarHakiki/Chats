@@ -660,7 +660,7 @@ final class ChatRoomViewController: UIViewController {
         textView.font = UIFont.systemFont(ofSize: Theme.currentFontScale.messageFontSize)
         textView.textColor = Theme.primaryText
         textView.backgroundColor = .clear
-        textView.textContainerInset = UIEdgeInsets(top: 9, left: 4, bottom: 9, right: 6)
+        textView.textContainerInset = UIEdgeInsets(top: 11, left: 6, bottom: 9, right: 6)
         textView.isScrollEnabled = false
         textView.autocorrectionType = .no
         textView.spellCheckingType = .no
@@ -3126,6 +3126,28 @@ private final class MessageBubbleCell: UITableViewCell {
                     guard let self = self, self.currentEventId == expectedId, let url = url else { return }
                     self.loopingGifView.play(url: url)
                 }
+                return
+            }
+
+            if MatrixService.shared.isMediaKnownFailed(for: event) {
+                messageImageView.isHidden = true
+                imageHeightConstraint?.constant = 0
+                imageWidthConstraint?.constant = 0
+                imageHeightConstraint?.isActive = false
+                imageWidthConstraint?.isActive = false
+                mediaActionButton.isHidden = true
+                mediaButtonHeightConstraint?.isActive = false
+                noticeIconView.isHidden = false
+                noticeIconView.image = IconFactory.video(size: 15, color: Theme.secondaryText)
+                noticeIconView.tintColor = Theme.secondaryText
+                textRowStack.isHidden = false
+                messageLabel.isHidden = false
+                messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                messageLabel.textColor = Theme.secondaryText
+                let durMs = (info?["duration"] as? Int) ?? 0
+                let secs = max(1, durMs / 1000)
+                let durStr = durMs > 0 ? String(format: " · %d:%02d", secs / 60, secs % 60) : ""
+                messageLabel.text = "Video\(durStr)"
                 return
             }
 

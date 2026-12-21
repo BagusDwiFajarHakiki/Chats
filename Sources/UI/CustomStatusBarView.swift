@@ -14,7 +14,7 @@ final class CustomStatusBarView: UIView {
     }()
 
     init(title: String = "Chats") {
-        super.init(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 24))
+        super.init(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 22))
         setupUI(title: title)
         startMonitoring()
     }
@@ -49,11 +49,11 @@ final class CustomStatusBarView: UIView {
         isUserInteractionEnabled = false
 
         titleLabel.text = title
-        titleLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        titleLabel.font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        timeLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        timeLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         timeLabel.textAlignment = .center
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -66,7 +66,7 @@ final class CustomStatusBarView: UIView {
         addSubview(batteryView)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 24),
+            heightAnchor.constraint(equalToConstant: 22),
 
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -77,13 +77,13 @@ final class CustomStatusBarView: UIView {
 
             batteryView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             batteryView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            batteryView.widthAnchor.constraint(equalToConstant: 18),
-            batteryView.heightAnchor.constraint(equalToConstant: 18),
+            batteryView.widthAnchor.constraint(equalToConstant: 13),
+            batteryView.heightAnchor.constraint(equalToConstant: 13),
 
             wifiView.trailingAnchor.constraint(equalTo: batteryView.leadingAnchor, constant: -6),
             wifiView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            wifiView.widthAnchor.constraint(equalToConstant: 16),
-            wifiView.heightAnchor.constraint(equalToConstant: 13)
+            wifiView.widthAnchor.constraint(equalToConstant: 13),
+            wifiView.heightAnchor.constraint(equalToConstant: 10)
         ])
 
         applyTheme()
@@ -134,18 +134,13 @@ private final class WifiIconView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let center = CGPoint(x: rect.midX, y: rect.maxY - 2)
-        ctx.setStrokeColor(iconColor.cgColor)
-        ctx.setLineCap(.round)
-        ctx.setLineWidth(1.6)
-
-        for r in [CGFloat(4.2), CGFloat(7.6), CGFloat(11.0)] {
-            ctx.addArc(center: center, radius: r, startAngle: -.pi * 0.78, endAngle: -.pi * 0.22, clockwise: false)
-            ctx.strokePath()
-        }
-
+        // Solid iPod/iOS filled Wi-Fi fan wedge
+        let origin = CGPoint(x: rect.midX, y: rect.maxY - 0.5)
+        let radius = min(rect.width * 0.58, rect.height * 0.92)
         ctx.setFillColor(iconColor.cgColor)
-        ctx.addArc(center: CGPoint(x: center.x, y: center.y - 0.5), radius: 1.3, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+        ctx.move(to: origin)
+        ctx.addArc(center: origin, radius: radius, startAngle: -.pi * 0.77, endAngle: -.pi * 0.23, clockwise: false)
+        ctx.closePath()
         ctx.fillPath()
     }
 }
@@ -181,8 +176,8 @@ private final class CircularBatteryView: UIView {
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let center = CGPoint(x: rect.midX, y: rect.midY)
-        let radius = min(rect.width, rect.height) / 2 - 1.5
-        let lineWidth: CGFloat = 1.9
+        let radius = min(rect.width, rect.height) / 2 - 1.2
+        let lineWidth: CGFloat = 1.8
 
         ctx.setStrokeColor(baseColor.withAlphaComponent(0.28).cgColor)
         ctx.setLineWidth(lineWidth)
@@ -208,14 +203,20 @@ private final class CircularBatteryView: UIView {
         ctx.addArc(center: center, radius: radius, startAngle: start, endAngle: end, clockwise: false)
         ctx.strokePath()
 
-        let label = isCharging ? "⚡" : "\(Int(round(level * 100)))"
-        let fontSize: CGFloat = isCharging ? 9 : 6.0
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: fontSize),
-            .foregroundColor: ringColor
-        ]
-        let str = NSAttributedString(string: label, attributes: attrs)
-        let size = str.size()
-        str.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
+        if isCharging {
+            // Crisp iOS-style vector lightning bolt
+            let w = rect.width
+            let h = rect.height
+            let bolt = UIBezierPath()
+            bolt.move(to: CGPoint(x: w * 0.56, y: h * 0.20))
+            bolt.addLine(to: CGPoint(x: w * 0.34, y: h * 0.53))
+            bolt.addLine(to: CGPoint(x: w * 0.51, y: h * 0.53))
+            bolt.addLine(to: CGPoint(x: w * 0.44, y: h * 0.80))
+            bolt.addLine(to: CGPoint(x: w * 0.66, y: h * 0.47))
+            bolt.addLine(to: CGPoint(x: w * 0.49, y: h * 0.47))
+            bolt.close()
+            ctx.setFillColor(ringColor.cgColor)
+            bolt.fill()
+        }
     }
 }

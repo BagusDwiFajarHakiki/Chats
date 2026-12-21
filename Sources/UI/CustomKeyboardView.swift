@@ -13,9 +13,13 @@ final class CustomKeyboardView: UIView {
     var onReturn: (() -> Void)?
     var onShortcutBack: (() -> Void)?
     var onShortcutSettings: (() -> Void)?
+    var onShortcutSelect: (() -> Void)?
     var onScrollUp: (() -> Void)?
     var onScrollDown: (() -> Void)?
     var onToggleMode: ((LayoutMode) -> Void)?
+
+    private var deleteRepeatTimer: Timer?
+    private var isPanningScroll = false
 
     private var mode: LayoutMode
     private var isShifted = false
@@ -108,34 +112,59 @@ final class CustomKeyboardView: UIView {
     }
 
     @objc private func handleKeyboardPan(_ gesture: UIPanGestureRecognizer) {
-        guard gesture.state == .changed else { return }
-        let dy = gesture.translation(in: self).y
-        if dy < -18 {
-            gesture.setTranslation(.zero, in: self)
-            onScrollDown?()
-        } else if dy > 18 {
-            gesture.setTranslation(.zero, in: self)
-            onScrollUp?()
+        if gesture.state == .began {
+            isPanningScroll = false
+        } else if gesture.state == .changed {
+            let dy = gesture.translation(in: self).y
+            if dy < -26 {
+                isPanningScroll = true
+                gesture.setTranslation(.zero, in: self)
+                onScrollDown?()
+            } else if dy > 26 {
+                isPanningScroll = true
+                gesture.setTranslation(.zero, in: self)
+                onScrollUp?()
+            }
+        } else if gesture.state == .ended || gesture.state == .cancelled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.isPanningScroll = false
+            }
         }
+    }
+
+    @objc private func handleDeleteLongPress(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began {
+            onDeleteBackward?()
+            deleteRepeatTimer?.invalidate()
+            deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in
+                self?.onDeleteBackward?()
+            }
+        } else if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
+            deleteRepeatTimer?.invalidate()
+            deleteRepeatTimer = nil
+        }
+    }
+
+    @objc private func handleStarLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        setMode(mode == .t9 ? .qwerty : .t9)
+        buildShortcutBar()
     }
 
     private func buildShortcutBar() {
         shortcutBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        let backBtn = makeShortcutButton(title: "← Chat") { [weak self] in
+        let backBtn = makeShortcutButton(title: "←") { [weak self] in
             self?.onShortcutBack?()
         }
-        let modeTitle = (mode == .t9) ? "QW" : "T9"
-        let modeBtn = makeShortcutButton(title: modeTitle) { [weak self] in
-            guard let self = self else { return }
-            self.setMode(self.mode == .t9 ? .qwerty : .t9)
-            self.buildShortcutBar()
+        let okBtn = makeShortcutButton(title: "OK") { [weak self] in
+            self?.onShortcutSelect?()
         }
         let settingsBtn = makeShortcutButton(title: "⚙") { [weak self] in
             self?.onShortcutSettings?()
         }
 
-        [backBtn, modeBtn, settingsBtn].forEach { shortcutBar.addArrangedSubview($0) }
+        [backBtn, okBtn, settingsBtn].forEach { shortcutBar.addArrangedSubview($0) }
     }
 
     private func makeShortcutButton(title: String, action: @escaping () -> Void) -> UIButton {
@@ -194,6 +223,9 @@ final class CustomKeyboardView: UIView {
                 let del = makeSpecialKey(title: "⌫", widthMultiplier: 1.2) { [weak self] in
                     self?.onDeleteBackward?()
                 }
+                let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
+                delLP.minimumPressDuration = 0.35
+                del.addGestureRecognizer(delLP)
                 stack.addArrangedSubview(del)
             }
             keysContainer.addArrangedSubview(stack)
@@ -242,7 +274,7 @@ final class CustomKeyboardView: UIView {
             for (digit, sub) in row {
                 let title = "\(digit) \(sub)"
                 let keyBtn = makeKey(title: title, fontSize: 15) { [weak self] in
-                    guard let self = self else { return }
+                    guard let self = self, !self.isPanningScroll else { return }
                     if digit == "*" {
                         self.isShifted.toggle()
                         self.rebuildKeys()
@@ -252,6 +284,15 @@ final class CustomKeyboardView: UIView {
                     } else {
                         self.handleT9Tap(digit: digit)
                     }
+                }
+                if digit == "*" {
+                    let starLP = UILongPressGestureRecognizer(target: self, action: #selector(handleStarLongPress(_:)))
+                    starLP.minimumPressDuration = 0.45
+                    keyBtn.addGestureRecognizer(starLP)
+                } else if digit == "#" {
+                    let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
+                    delLP.minimumPressDuration = 0.35
+                    keyBtn.addGestureRecognizer(delLP)
                 }
                 stack.addArrangedSubview(keyBtn)
             }
@@ -289,11 +330,16 @@ final class CustomKeyboardView: UIView {
             guard let self = self else { return }
             self.setMode(self.mode == .symbols ? .qwerty : .symbols)
         }
+        let t9Btn = makeSpecialKey(title: "T9", widthMultiplier: 1.0) { [weak self] in
+            self?.setMode(.t9)
+        }
         let space = makeKey(title: "Spasi", fontSize: 13) { [weak self] in
-            self?.onInsertText?(" ")
+            guard let self = self, !self.isPanningScroll else { return }
+            self.onInsertText?(" ")
         }
         let dot = makeKey(title: ".", fontSize: 16) { [weak self] in
-            self?.onInsertText?(".")
+            guard let self = self, !self.isPanningScroll else { return }
+            self.onInsertText?(".")
         }
         let send = makeSpecialKey(title: "Kirim", widthMultiplier: 1.0) { [weak self] in
             self?.onReturn?()
@@ -302,13 +348,15 @@ final class CustomKeyboardView: UIView {
         send.setTitleColor(.white, for: .normal)
 
         stack.addArrangedSubview(sym)
+        stack.addArrangedSubview(t9Btn)
         stack.addArrangedSubview(space)
         stack.addArrangedSubview(dot)
         stack.addArrangedSubview(send)
 
-        sym.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.16).isActive = true
-        space.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.44).isActive = true
-        dot.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.12).isActive = true
+        sym.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.14).isActive = true
+        t9Btn.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
+        space.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.39).isActive = true
+        dot.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
         return stack
     }
 
