@@ -67,6 +67,7 @@ final class ChatRoomViewController: UIViewController {
     private let composerPillView = UIView()
     private let attachButton = UIButton(type: .system)
     private let textView = UITextView()
+    private let placeholderLabel = UILabel()
     private let actionButton = UIButton(type: .system)
     private var composerBottomConstraint: NSLayoutConstraint?
     private var textViewHeightConstraint: NSLayoutConstraint?
@@ -733,6 +734,17 @@ final class ChatRoomViewController: UIViewController {
 
         composerPillView.addSubview(attachButton)
         composerPillView.addSubview(textView)
+
+        placeholderLabel.text = "Ketik pesan"
+        placeholderLabel.font = UIFont.systemFont(ofSize: 15)
+        placeholderLabel.textColor = Theme.secondaryText
+        placeholderLabel.isUserInteractionEnabled = false
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        textView.addSubview(placeholderLabel)
+        NSLayoutConstraint.activate([
+            placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 10),
+            placeholderLabel.centerYAnchor.constraint(equalTo: textView.centerYAnchor)
+        ])
         composerContainer.addSubview(composerPillView)
         composerContainer.addSubview(actionButton)
 
@@ -879,6 +891,9 @@ final class ChatRoomViewController: UIViewController {
 
     private func updateActionButtonAppearance() {
         let hasText = !(textView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        placeholderLabel.isHidden = !(textView.text ?? "").isEmpty
+        placeholderLabel.textColor = Theme.secondaryText
+        KeyboardShellViewController.shared?.keyboardView.setHasText(hasText)
         let icon = hasText ? IconFactory.send(size: 20, color: .white) : IconFactory.mic(size: 20, color: .white)
         actionButton.setImage(icon, for: .normal)
     }

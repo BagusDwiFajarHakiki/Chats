@@ -21,6 +21,9 @@ final class CustomKeyboardView: UIView {
 
     private var deleteRepeatTimer: Timer?
     private var isPanningScroll = false
+    private var cachedEmojiScrollView: UIScrollView?
+    private var hasTextInComposer = false
+    private weak var sendKeyButton: UIButton?
     private let t9PopupContainer = UIView()
     private let t9PopupBar = UIStackView()
     private var t9PopupChars: [String] = []
@@ -93,9 +96,16 @@ final class CustomKeyboardView: UIView {
         buildShortcutBar()
     }
 
+    func setHasText(_ hasText: Bool) {
+        hasTextInComposer = hasText
+        sendKeyButton?.isEnabled = hasText
+        sendKeyButton?.alpha = hasText ? 1.0 : 0.45
+    }
+
     func applyTheme() {
         backgroundColor = Theme.isDark ? UIColor(white: 0.12, alpha: 1) : UIColor(red: 209/255, green: 213/255, blue: 219/255, alpha: 1)
-        t9PopupContainer.backgroundColor = Theme.isDark ? UIColor(white: 0.14, alpha: 1.0) : .white
+        t9PopupContainer.backgroundColor = Theme.inputBackground
+        cachedEmojiScrollView = nil
         buildShortcutBar()
         rebuildKeys()
     }
@@ -144,7 +154,7 @@ final class CustomKeyboardView: UIView {
         NSLayoutConstraint.activate([
             t9PopupContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             t9PopupContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -56),
-            t9PopupContainer.topAnchor.constraint(equalTo: topAnchor, constant: -48),
+            t9PopupContainer.topAnchor.constraint(equalTo: topAnchor, constant: -50),
             t9PopupContainer.heightAnchor.constraint(equalToConstant: 40),
 
             t9PopupBar.topAnchor.constraint(equalTo: t9PopupContainer.topAnchor),
@@ -236,7 +246,7 @@ final class CustomKeyboardView: UIView {
                 lbl.textColor = idx == 0 ? .white : (Theme.isDark ? .white : .black)
                 t9PopupBar.addArrangedSubview(lbl)
             }
-            t9PopupContainer.backgroundColor = Theme.isDark ? UIColor(white: 0.14, alpha: 1.0) : .white
+            t9PopupContainer.backgroundColor = Theme.inputBackground
             t9PopupContainer.isHidden = false
             bringSubviewToFront(t9PopupContainer)
         } else if gesture.state == .changed {
@@ -347,6 +357,10 @@ final class CustomKeyboardView: UIView {
     }
 
     private func buildEmojiRows() {
+        if let cached = cachedEmojiScrollView {
+            keysContainer.addArrangedSubview(cached)
+            return
+        }
         let rows = [
             ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂"],
             ["🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "😘"],
@@ -391,6 +405,7 @@ final class CustomKeyboardView: UIView {
             content.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             content.widthAnchor.constraint(equalTo: scroll.widthAnchor)
         ])
+        cachedEmojiScrollView = scroll
         keysContainer.addArrangedSubview(scroll)
     }
 
@@ -442,8 +457,8 @@ final class CustomKeyboardView: UIView {
     private func buildSymbolRows() {
         let rows = [
             ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-            ["-", "/", ":", ";", "(", ")", "Rp", "&", "@", "\""],
-            [".", ",", "?", "!", "'", "_", "#", "*"]
+            ["-", "/", ":", ";", "(", ")", "=", "+", "&", "@"],
+            [".", "?", "!", "'", "\"", "_", "#", "*"]
         ]
         for (idx, row) in rows.enumerated() {
             let stack = UIStackView()
@@ -491,27 +506,29 @@ final class CustomKeyboardView: UIView {
                 }
                 let textColor: UIColor = Theme.isDark ? .white : .black
                 if digit == "," {
-                    let attr = NSMutableAttributedString(string: ", ", attributes: [
+                    let attr = NSMutableAttributedString()
+                    let att = NSTextAttachment()
+                    att.image = IconFactory.shift(filled: isShifted, size: 14, color: textColor).withRenderingMode(.alwaysOriginal)
+                    att.bounds = CGRect(x: 0, y: -2, width: 14, height: 14)
+                    attr.append(NSAttributedString(attachment: att))
+                    attr.append(NSAttributedString(string: " ,", attributes: [
                         .font: UIFont.systemFont(ofSize: 18, weight: .regular),
                         .foregroundColor: textColor
-                    ])
-                    let att = NSTextAttachment()
-                    att.image = IconFactory.shift(filled: isShifted, size: 12, color: textColor).withRenderingMode(.alwaysOriginal)
-                    att.bounds = CGRect(x: 0, y: -1, width: 12, height: 12)
-                    attr.append(NSAttributedString(attachment: att))
+                    ]))
                     keyBtn.setAttributedTitle(attr, for: .normal)
                     let shiftLP = UILongPressGestureRecognizer(target: self, action: #selector(handleShiftLongPress(_:)))
                     shiftLP.minimumPressDuration = 0.35
                     keyBtn.addGestureRecognizer(shiftLP)
                 } else if digit == "." {
-                    let attr = NSMutableAttributedString(string: ". ", attributes: [
+                    let attr = NSMutableAttributedString()
+                    let att = NSTextAttachment()
+                    att.image = IconFactory.smiley(size: 14, color: textColor).withRenderingMode(.alwaysOriginal)
+                    att.bounds = CGRect(x: 0, y: -2, width: 14, height: 14)
+                    attr.append(NSAttributedString(attachment: att))
+                    attr.append(NSAttributedString(string: " .", attributes: [
                         .font: UIFont.systemFont(ofSize: 18, weight: .regular),
                         .foregroundColor: textColor
-                    ])
-                    let att = NSTextAttachment()
-                    att.image = IconFactory.smiley(size: 12, color: textColor).withRenderingMode(.alwaysOriginal)
-                    att.bounds = CGRect(x: 0, y: -1.5, width: 12, height: 12)
-                    attr.append(NSAttributedString(attachment: att))
+                    ]))
                     keyBtn.setAttributedTitle(attr, for: .normal)
                     let emojiLP = UILongPressGestureRecognizer(target: self, action: #selector(handleEmojiLongPress(_:)))
                     emojiLP.minimumPressDuration = 0.35
@@ -566,15 +583,19 @@ final class CustomKeyboardView: UIView {
             guard let self = self, !self.isPanningScroll else { return }
             self.onInsertText?(" ")
         }
-        let dot = makeKey(title: ".", fontSize: 16) { [weak self] in
+        let dot = makeKey(title: ",", fontSize: 17) { [weak self] in
             guard let self = self, !self.isPanningScroll else { return }
-            self.onInsertText?(".")
+            self.onInsertText?(",")
         }
         let send = makeSpecialKey(title: "Kirim", widthMultiplier: 1.0) { [weak self] in
-            self?.onReturn?()
+            guard let self = self, self.hasTextInComposer else { return }
+            self.onReturn?()
         }
         send.backgroundColor = Theme.waTealGreen
         send.setTitleColor(.white, for: .normal)
+        send.isEnabled = hasTextInComposer
+        send.alpha = hasTextInComposer ? 1.0 : 0.45
+        sendKeyButton = send
 
         stack.addArrangedSubview(sym)
         stack.addArrangedSubview(emojiBtn)

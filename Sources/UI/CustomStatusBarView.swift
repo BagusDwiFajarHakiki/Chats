@@ -205,8 +205,9 @@ private final class CircularBatteryView: UIView {
             ringColor = baseColor
         }
 
-        let start = -CGFloat.pi / 2
-        let end = start + CGFloat(level) * .pi * 2
+        // Drain clockwise starting from 12 o'clock
+        let start = -CGFloat.pi / 2 + CGFloat(1.0 - level) * .pi * 2
+        let end = -CGFloat.pi / 2 + .pi * 2
         ctx.setStrokeColor(ringColor.cgColor)
         ctx.setLineWidth(lineWidth)
         ctx.setLineCap(.round)
