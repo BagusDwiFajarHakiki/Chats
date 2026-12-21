@@ -298,12 +298,12 @@ final class ChatListViewController: UIViewController {
         shell.updateKeyboardVisibility()
         let kb = shell.keyboardView
         kb.onInsertText = { _ in }
-        kb.onDeleteBackward = { _ in }
+        kb.onDeleteBackward = {}
         kb.onReplaceLastCharacter = { _ in }
         kb.onReturn = { [weak self] in
             self?.openHighlightedChat()
         }
-        kb.onShortcutBack = { _ in }
+        kb.onShortcutBack = {}
         kb.onShortcutSettings = { [weak self] in
             guard let self = self else { return }
             self.navigationController?.setNavigationBarHidden(false, animated: false)
