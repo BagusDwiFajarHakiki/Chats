@@ -46,6 +46,7 @@ final class MatrixService {
     private var inFlightAvatarRooms = Set<String>()
     private var cachedLastPreviews: [String: String] = [:]
     private var cachedLastSenders: [String: String] = [:]
+    private var cachedLastOutgoingTs: [String: UInt64] = [:]
     private var cachedLastEventIds: [String: String] = [:]
     private var previewDecryptAttempted = Set<String>()
     private var cachedReadTimestamps: [String: UInt64] = [:]
@@ -1303,9 +1304,16 @@ final class MatrixService {
         let myUserId = session?.myUserId
         let last = summary.lastMessage
         let rawLastSender = last?.sender
-        let resolvedSender = ((rawLastSender?.isEmpty == false) ? rawLastSender : nil) ?? cachedLastSenders[room.roomId]
-        let resolvedEventId = ((last?.eventId.isEmpty == false) ? last?.eventId : nil) ?? cachedLastEventIds[room.roomId]
+        let cachedSender = cachedLastSenders[room.roomId]
         let resolvedTs = last?.originServerTs ?? 0
+        let preferCachedOutgoing = (cachedSender?.lowercased() == myUserId?.lowercased())
+            && ((cachedLastOutgoingTs[room.roomId] ?? 0) >= resolvedTs)
+        let resolvedSender = preferCachedOutgoing
+            ? cachedSender
+            : (((rawLastSender?.isEmpty == false) ? rawLastSender : nil) ?? cachedSender)
+        let resolvedEventId = preferCachedOutgoing
+            ? (cachedLastEventIds[room.roomId] ?? ((last?.eventId.isEmpty == false) ? last?.eventId : nil))
+            : (((last?.eventId.isEmpty == false) ? last?.eventId : nil) ?? cachedLastEventIds[room.roomId])
 
         let hasPendingOutgoing = !(room.outgoingMessages() ?? []).isEmpty
         let isOutgoing = (resolvedSender != nil && myUserId != nil && resolvedSender?.lowercased() == myUserId?.lowercased())
@@ -1895,6 +1903,8 @@ final class MatrixService {
         if let myId = session?.myUserId {
             cachedLastSenders[roomId] = myId
         }
+        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        cachedLastOutgoingTs[roomId] = max(event?.originServerTs ?? 0, nowMs)
         if let event = event {
             if let eid = event.eventId, !eid.isEmpty {
                 cachedLastEventIds[roomId] = eid
