@@ -21,6 +21,7 @@ final class CustomKeyboardView: UIView {
 
     private var deleteRepeatTimer: Timer?
     private var isPanningScroll = false
+    private let t9PopupContainer = UIView()
     private let t9PopupBar = UIStackView()
     private var t9PopupChars: [String] = []
     private var t9PopupIndex = 0
@@ -114,27 +115,35 @@ final class CustomKeyboardView: UIView {
         addSubview(shortcutBar)
         addSubview(keysContainer)
 
+        t9PopupContainer.isHidden = true
+        t9PopupContainer.backgroundColor = Theme.isDark ? UIColor(white: 0.14, alpha: 1.0) : .white
+        t9PopupContainer.layer.cornerRadius = 18
+        t9PopupContainer.layer.shadowColor = UIColor.black.cgColor
+        t9PopupContainer.layer.shadowOpacity = 0.22
+        t9PopupContainer.layer.shadowRadius = 6
+        t9PopupContainer.layer.shadowOffset = CGSize(width: 0, height: 2)
+        t9PopupContainer.translatesAutoresizingMaskIntoConstraints = false
+
         t9PopupBar.axis = .horizontal
         t9PopupBar.spacing = 6
         t9PopupBar.distribution = .equalCentering
         t9PopupBar.alignment = .center
         t9PopupBar.layoutMargins = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         t9PopupBar.isLayoutMarginsRelativeArrangement = true
-        t9PopupBar.isHidden = true
-        t9PopupBar.backgroundColor = Theme.isDark ? UIColor(white: 0.14, alpha: 0.98) : UIColor.white
-        t9PopupBar.layer.cornerRadius = 20
-        t9PopupBar.layer.shadowColor = UIColor.black.cgColor
-        t9PopupBar.layer.shadowOpacity = 0.18
-        t9PopupBar.layer.shadowRadius = 6
-        t9PopupBar.layer.shadowOffset = CGSize(width: 0, height: 2)
         t9PopupBar.translatesAutoresizingMaskIntoConstraints = false
 
-        addSubview(t9PopupBar)
+        t9PopupContainer.addSubview(t9PopupBar)
+        addSubview(t9PopupContainer)
         NSLayoutConstraint.activate([
-            t9PopupBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            t9PopupBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -56),
-            t9PopupBar.topAnchor.constraint(equalTo: topAnchor, constant: -52),
-            t9PopupBar.heightAnchor.constraint(equalToConstant: 40)
+            t9PopupContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            t9PopupContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -56),
+            t9PopupContainer.topAnchor.constraint(equalTo: topAnchor, constant: -42),
+            t9PopupContainer.heightAnchor.constraint(equalToConstant: 36),
+
+            t9PopupBar.topAnchor.constraint(equalTo: t9PopupContainer.topAnchor),
+            t9PopupBar.bottomAnchor.constraint(equalTo: t9PopupContainer.bottomAnchor),
+            t9PopupBar.leadingAnchor.constraint(equalTo: t9PopupContainer.leadingAnchor),
+            t9PopupBar.trailingAnchor.constraint(equalTo: t9PopupContainer.trailingAnchor)
         ])
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleKeyboardPan(_:)))
@@ -220,8 +229,9 @@ final class CustomKeyboardView: UIView {
                 lbl.textColor = idx == 0 ? .white : (Theme.isDark ? .white : .black)
                 t9PopupBar.addArrangedSubview(lbl)
             }
-            t9PopupBar.isHidden = false
-            bringSubviewToFront(t9PopupBar)
+            t9PopupContainer.backgroundColor = Theme.isDark ? UIColor(white: 0.14, alpha: 1.0) : .white
+            t9PopupContainer.isHidden = false
+            bringSubviewToFront(t9PopupContainer)
         } else if gesture.state == .changed {
             let loc = gesture.location(in: t9PopupBar)
             let w = max(1, t9PopupBar.bounds.width)
@@ -236,13 +246,13 @@ final class CustomKeyboardView: UIView {
                 }
             }
         } else if gesture.state == .ended {
-            t9PopupBar.isHidden = true
+            t9PopupContainer.isHidden = true
             if t9PopupIndex < t9PopupChars.count {
                 onInsertText?(t9PopupChars[t9PopupIndex])
             }
             t9PopupChars = []
         } else if gesture.state == .cancelled || gesture.state == .failed {
-            t9PopupBar.isHidden = true
+            t9PopupContainer.isHidden = true
             t9PopupChars = []
         }
     }
@@ -291,9 +301,12 @@ final class CustomKeyboardView: UIView {
             delLP.minimumPressDuration = 0.35
             rightBtn.addGestureRecognizer(delLP)
         } else {
-            rightBtn = makeShortcutButton(title: "⚙") { [weak self] in
+            rightBtn = makeShortcutButton(title: "") { [weak self] in
                 self?.onShortcutSettings?()
             }
+            let gearColor: UIColor = Theme.isDark ? .white : Theme.waTealGreen
+            rightBtn.setImage(IconFactory.gear(size: 16, color: gearColor), for: .normal)
+            rightBtn.tintColor = gearColor
         }
 
         [backBtn, okBtn, rightBtn].forEach { shortcutBar.addArrangedSubview($0) }
@@ -326,16 +339,32 @@ final class CustomKeyboardView: UIView {
 
     private func buildEmojiRows() {
         let rows = [
-            ["😀", "😂", "😍", "🥰", "😊", "🙏", "👍", "❤️"],
-            ["😢", "😭", "😅", "🤣", "😉", "🤔", "😎", "🔥"],
-            ["👏", "🎉", "👌", "🤝", "😴", "🥺", "😤", "💯"],
-            ["✅", "❌", "⭐", "✨", "💬", "📷", "🎥", "🎵"]
+            ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂"],
+            ["🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "😘"],
+            ["😋", "😛", "😜", "🤪", "🤨", "🧐", "🤓", "😎"],
+            ["🥳", "😏", "😒", "😞", "😔", "😟", "😕", "🙁"],
+            ["😣", "😖", "😫", "😩", "🥺", "😢", "😭", "😤"],
+            ["😠", "😡", "🤬", "🤯", "😳", "🥵", "🥶", "😱"],
+            ["😨", "😰", "🤔", "🤗", "🤭", "🤫", "🤥", "😶"],
+            ["😴", "🤤", "😪", "😵", "🤐", "🤢", "🤮", "🤧"],
+            ["👍", "👎", "👌", "✌️", "🤞", "🤟", "🤙", "👏"],
+            ["🙌", "🤝", "🙏", "💪", "❤️", "🧡", "💛", "💚"],
+            ["💙", "💜", "🖤", "🤍", "💔", "🔥", "✨", "⭐"],
+            ["🎉", "🎊", "💯", "✅", "❌", "💬", "📷", "🎥"]
         ]
+        let scroll = UIScrollView()
+        scroll.showsVerticalScrollIndicator = true
+        let content = UIStackView()
+        content.axis = .vertical
+        content.spacing = 4
+        content.distribution = .fillEqually
+        content.translatesAutoresizingMaskIntoConstraints = false
         for row in rows {
             let stack = UIStackView()
             stack.axis = .horizontal
             stack.spacing = 4
             stack.distribution = .fillEqually
+            stack.heightAnchor.constraint(equalToConstant: 32).isActive = true
             for emoji in row {
                 let btn = makeKey(title: emoji, fontSize: 19) { [weak self] in
                     guard let self = self, !self.isPanningScroll else { return }
@@ -343,8 +372,17 @@ final class CustomKeyboardView: UIView {
                 }
                 stack.addArrangedSubview(btn)
             }
-            keysContainer.addArrangedSubview(stack)
+            content.addArrangedSubview(stack)
         }
+        scroll.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: scroll.topAnchor),
+            content.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            content.widthAnchor.constraint(equalTo: scroll.widthAnchor)
+        ])
+        keysContainer.addArrangedSubview(scroll)
     }
 
     private func buildQwertyRows() {
@@ -421,7 +459,7 @@ final class CustomKeyboardView: UIView {
             [("1", "\"?()"), ("2", "abc"), ("3", "def")],
             [("4", "ghi"), ("5", "jkl"), ("6", "mno")],
             [("7", "pqrs"), ("8", "tuv"), ("9", "wxyz")],
-            [(".", ""), ("0", "␣"), (",", "")]
+            [(".", isShifted ? "⇧" : "↑"), ("0", "␣"), (",", "")]
         ]
         for row in rows {
             let stack = UIStackView()
@@ -429,9 +467,9 @@ final class CustomKeyboardView: UIView {
             stack.spacing = 5
             stack.distribution = .fillEqually
             for (digit, sub) in row {
-                let shownSub = (!sub.isEmpty && digit != "1" && digit != "0" && isShifted) ? sub.uppercased() : sub
+                let shownSub = (!sub.isEmpty && digit != "1" && digit != "0" && digit != "." && isShifted) ? sub.uppercased() : sub
                 let title = shownSub.isEmpty ? digit : "\(digit) \(shownSub)"
-                let keyBtn = makeKey(title: title, fontSize: shownSub.isEmpty ? 20 : 15) { [weak self] in
+                let keyBtn = makeKey(title: title, fontSize: shownSub.isEmpty ? 19 : 15) { [weak self] in
                     guard let self = self, !self.isPanningScroll else { return }
                     if digit == "." || digit == "," {
                         self.lastT9Key = nil
@@ -439,6 +477,17 @@ final class CustomKeyboardView: UIView {
                     } else {
                         self.handleT9Tap(digit: digit)
                     }
+                }
+                if digit == "," {
+                    let color = Theme.isDark ? UIColor(white: 0.78, alpha: 1) : UIColor(white: 0.35, alpha: 1)
+                    let iconView = UIImageView(image: IconFactory.smiley(size: 13, color: color))
+                    iconView.translatesAutoresizingMaskIntoConstraints = false
+                    iconView.isUserInteractionEnabled = false
+                    keyBtn.addSubview(iconView)
+                    NSLayoutConstraint.activate([
+                        iconView.trailingAnchor.constraint(equalTo: keyBtn.trailingAnchor, constant: -8),
+                        iconView.centerYAnchor.constraint(equalTo: keyBtn.centerYAnchor)
+                    ])
                 }
                 if digit == "." {
                     let shiftLP = UILongPressGestureRecognizer(target: self, action: #selector(handleShiftLongPress(_:)))
@@ -489,9 +538,12 @@ final class CustomKeyboardView: UIView {
             guard let self = self else { return }
             self.setMode(self.mode == .symbols ? .qwerty : .symbols)
         }
-        let emojiBtn = makeSpecialKey(title: "☺", widthMultiplier: 1.0) { [weak self] in
+        let emojiBtn = makeSpecialKey(title: "", widthMultiplier: 1.0) { [weak self] in
             self?.setMode(.emoji)
         }
+        let emojiColor: UIColor = Theme.isDark ? .white : .black
+        emojiBtn.setImage(IconFactory.smiley(size: 17, color: emojiColor), for: .normal)
+        emojiBtn.tintColor = emojiColor
         let space = makeKey(title: "Spasi", fontSize: 13) { [weak self] in
             guard let self = self, !self.isPanningScroll else { return }
             self.onInsertText?(" ")

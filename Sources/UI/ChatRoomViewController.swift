@@ -49,6 +49,7 @@ final class ChatRoomViewController: UIViewController {
     private let reactionOverlay = UIView()
     private let reactionBackdropView = UIView()
     private let reactionBar = UIView()
+    private weak var reactionEditButton: UIButton?
     private var reactionBarTopConstraint: NSLayoutConstraint?
 
     private let contextBarView = UIView()
@@ -434,28 +435,19 @@ final class ChatRoomViewController: UIViewController {
     }
 
     @objc private func handleContextualEdit() {
-        guard let event = selectedEventForAction else { return }
+        guard let event = selectedEventForAction, canEditEvent(event) else { return }
         exitContextualActionMode()
+        setEditTarget(event)
+    }
+
+    private func canEditEvent(_ event: MXEvent) -> Bool {
         let myId = MatrixService.shared.session?.myUserId?.lowercased()
         let isOutgoing = (event.sender?.lowercased() == myId)
         let msgType = event.content?["msgtype"] as? String
         let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
         let ageMs = nowMs > event.originServerTs ? (nowMs - event.originServerTs) : 0
         let fifteenMinMs: UInt64 = 15 * 60 * 1000
-
-        guard isOutgoing else {
-            showAlert(title: "Tidak Bisa Diedit", message: "Hanya pesan milik sendiri yang dapat diedit di WhatsApp.")
-            return
-        }
-        guard msgType == "m.text" else {
-            showAlert(title: "Tidak Bisa Diedit", message: "Hanya pesan teks yang dapat diedit di WhatsApp.")
-            return
-        }
-        guard ageMs <= fifteenMinMs else {
-            showAlert(title: "Waktu Edit Habis", message: "Sesuai aturan WhatsApp, pesan hanya dapat diedit dalam 15 menit setelah dikirim.")
-            return
-        }
-        setEditTarget(event)
+        return isOutgoing && msgType == "m.text" && ageMs <= fifteenMinMs
     }
 
     @objc private func handleContextualDelete() {
@@ -531,6 +523,7 @@ final class ChatRoomViewController: UIViewController {
         editBtn.tintColor = Theme.waTealGreen
         editBtn.addTarget(self, action: #selector(handleContextualEdit), for: .touchUpInside)
         actionsRow.addArrangedSubview(editBtn)
+        reactionEditButton = editBtn
 
         let forwardBtn = UIButton(type: .system)
         forwardBtn.setImage(IconFactory.forward(size: 18, color: Theme.waTealGreen), for: .normal)
@@ -577,6 +570,11 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func showFloatingReactionBar(forCellAt indexPath: IndexPath) {
+        if let ev = selectedEventForAction {
+            let editable = canEditEvent(ev)
+            reactionEditButton?.isEnabled = editable
+            reactionEditButton?.alpha = editable ? 1.0 : 0.3
+        }
         let cellRect = tableView.rectForRow(at: indexPath)
         let rectInOverlay = tableView.convert(cellRect, to: reactionOverlay)
         let maxY = max(12, reactionOverlay.bounds.height - 64)

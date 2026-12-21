@@ -700,6 +700,33 @@ enum IconFactory {
         }
     }
 
+    static func smiley(size: CGFloat = 18, color: UIColor = Theme.primaryText) -> UIImage {
+        return render(size: size, color: color) { ctx, rect in
+            let w = rect.width
+            let h = rect.height
+            let center = CGPoint(x: w / 2, y: h / 2)
+            let radius = min(w, h) * 0.42
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(w * 0.09)
+            ctx.addArc(center: center, radius: radius, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+            ctx.strokePath()
+
+            ctx.setFillColor(color.cgColor)
+            let eyeR = w * 0.075
+            ctx.addArc(center: CGPoint(x: w * 0.36, y: h * 0.40), radius: eyeR, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+            ctx.fillPath()
+            ctx.addArc(center: CGPoint(x: w * 0.64, y: h * 0.40), radius: eyeR, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+            ctx.fillPath()
+
+            let mouth = UIBezierPath()
+            mouth.move(to: CGPoint(x: w * 0.29, y: h * 0.56))
+            mouth.addLine(to: CGPoint(x: w * 0.71, y: h * 0.56))
+            mouth.addArc(withCenter: CGPoint(x: w * 0.50, y: h * 0.56), radius: w * 0.21, startAngle: 0, endAngle: .pi, clockwise: true)
+            mouth.close()
+            mouth.fill()
+        }
+    }
+
     private static func render(size: CGFloat, color: UIColor, draw: (CGContext, CGRect) -> Void) -> UIImage {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
         let img = renderer.image { context in
