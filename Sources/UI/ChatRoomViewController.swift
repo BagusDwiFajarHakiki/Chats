@@ -150,20 +150,18 @@ final class ChatRoomViewController: UIViewController {
         kb.setInChatMode(true)
         kb.onInsertText = { [weak self] text in
             guard let self = self else { return }
-            self.textView.text = (self.textView.text ?? "") + text
+            self.textView.insertText(text)
             self.textViewDidChange(self.textView)
         }
         kb.onDeleteBackward = { [weak self] in
-            guard let self = self, var t = self.textView.text, !t.isEmpty else { return }
-            t.removeLast()
-            self.textView.text = t
+            guard let self = self else { return }
+            self.textView.deleteBackward()
             self.textViewDidChange(self.textView)
         }
         kb.onReplaceLastCharacter = { [weak self] rep in
             guard let self = self else { return }
-            var t = self.textView.text ?? ""
-            if !t.isEmpty { t.removeLast() }
-            self.textView.text = t + rep
+            self.textView.deleteBackward()
+            self.textView.insertText(rep)
             self.textViewDidChange(self.textView)
         }
         kb.onReturn = { [weak self] in

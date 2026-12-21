@@ -1305,15 +1305,21 @@ final class MatrixService {
         let last = summary.lastMessage
         let rawLastSender = last?.sender
         let cachedSender = cachedLastSenders[room.roomId]
+        let cachedEid = cachedLastEventIds[room.roomId]
         let resolvedTs = last?.originServerTs ?? 0
-        let preferCachedOutgoing = (cachedSender?.lowercased() == myUserId?.lowercased())
-            && ((cachedLastOutgoingTs[room.roomId] ?? 0) >= resolvedTs)
+        let lastEventId = (last?.eventId.isEmpty == false) ? last?.eventId : nil
+        let isServerSameOrOlder = (lastEventId == cachedEid) || (cachedLastOutgoingTs[room.roomId] ?? 0) >= resolvedTs
+        let preferCachedOutgoing = (cachedSender?.lowercased() == myUserId?.lowercased()) && isServerSameOrOlder
+        if !preferCachedOutgoing, let serverSender = rawLastSender, !serverSender.isEmpty {
+            cachedLastSenders[room.roomId] = serverSender
+            cachedLastOutgoingTs.removeValue(forKey: room.roomId)
+        }
         let resolvedSender = preferCachedOutgoing
             ? cachedSender
             : (((rawLastSender?.isEmpty == false) ? rawLastSender : nil) ?? cachedSender)
         let resolvedEventId = preferCachedOutgoing
-            ? (cachedLastEventIds[room.roomId] ?? ((last?.eventId.isEmpty == false) ? last?.eventId : nil))
-            : (((last?.eventId.isEmpty == false) ? last?.eventId : nil) ?? cachedLastEventIds[room.roomId])
+            ? (cachedEid ?? lastEventId)
+            : (lastEventId ?? cachedEid)
 
         let hasPendingOutgoing = !(room.outgoingMessages() ?? []).isEmpty
         let isOutgoing = (resolvedSender != nil && myUserId != nil && resolvedSender?.lowercased() == myUserId?.lowercased())
