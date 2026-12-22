@@ -15,6 +15,7 @@ final class ChatRoomViewController: UIViewController {
     private var roomState: MXRoomState?
 
     private var events: [MXEvent] = []
+    private var cachedRowHeights: [String: CGFloat] = [:]
     private var eventIds = Set<String>()
     private var eventsById: [String: MXEvent] = [:]
     private var replyTargetEvent: MXEvent?
@@ -413,13 +414,24 @@ final class ChatRoomViewController: UIViewController {
 
         navigationItem.rightBarButtonItems = actions
         showFloatingReactionBar(forCellAt: indexPath)
-        tableView.reloadData()
+        UIView.performWithoutAnimation {
+            if indexPath.row < tableView.numberOfRows(inSection: 0) {
+                tableView.reloadRows(at: [indexPath], with: .none)
+            }
+        }
     }
 
     @objc private func exitContextualActionMode() {
+        let prevEventId = selectedEventForAction?.eventId
         selectedEventForAction = nil
         setupNormalHeader()
-        tableView.reloadData()
+        if let prevId = prevEventId,
+           let idx = events.firstIndex(where: { $0.eventId == prevId }),
+           idx < tableView.numberOfRows(inSection: 0) {
+            UIView.performWithoutAnimation {
+                tableView.reloadRows(at: [IndexPath(row: idx, section: 0)], with: .none)
+            }
+        }
         UIView.animate(withDuration: 0.16, animations: {
             self.reactionOverlay.alpha = 0
         }, completion: { _ in
@@ -1505,8 +1517,8 @@ final class ChatRoomViewController: UIViewController {
                 self.tableView.layoutIfNeeded()
             }
             switch response {
-            case .success:
-                MatrixService.shared.recordOutgoingLastMessage(event: localEcho, in: self.room.roomId)
+            case .success(let serverEventId):
+                MatrixService.shared.recordOutgoingLastMessage(event: localEcho, serverEventId: serverEventId, in: self.room.roomId)
                 NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
             case .failure(let error):
                 self.showAlert(title: "Pesan Gagal Terkirim", message: error.localizedDescription)
@@ -2055,6 +2067,16 @@ extension ChatRoomViewController: UIImagePickerControllerDelegate, UINavigationC
 }
 
 extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
+
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard indexPath.row < events.count, let eid = events[indexPath.row].eventId else { return }
+        cachedRowHeights[eid] = cell.bounds.height
+    }
+
+    func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.row < events.count, let eid = events[indexPath.row].eventId else { return 64 }
+        return cachedRowHeights[eid] ?? 64
+    }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         return events.count

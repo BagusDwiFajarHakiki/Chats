@@ -2048,16 +2048,18 @@ final class MatrixService {
         }
     }
 
-    func recordOutgoingLastMessage(event: MXEvent?, in roomId: String) {
+    func recordOutgoingLastMessage(event: MXEvent?, serverEventId: String? = nil, in roomId: String) {
         if let myId = session?.myUserId {
             cachedLastSenders[roomId] = myId
         }
         let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
         cachedLastOutgoingTs[roomId] = max(event?.originServerTs ?? 0, nowMs)
+        if let sid = serverEventId, !sid.isEmpty {
+            cachedLastEventIds[roomId] = sid
+        } else if let eid = event?.eventId, !eid.isEmpty {
+            cachedLastEventIds[roomId] = eid
+        }
         if let event = event {
-            if let eid = event.eventId, !eid.isEmpty {
-                cachedLastEventIds[roomId] = eid
-            }
             cachedLastPreviews[roomId] = formatEventPreview(event)
         }
     }
