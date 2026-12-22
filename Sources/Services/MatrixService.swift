@@ -96,8 +96,16 @@ final class MatrixService {
     }
 
     private init() {
-        imageCache.countLimit = 80
-        mediaURLCache.countLimit = 120
+        imageCache.countLimit = 40
+        imageCache.totalCostLimit = 18 * 1024 * 1024 // ~18 MB cap for 1 GB RAM iPhone 5s
+        mediaURLCache.countLimit = 80
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.imageCache.removeAllObjects()
+        }
     }
 
     // MARK: - Login & Session Lifecycle
@@ -723,9 +731,16 @@ final class MatrixService {
         }
         _ = backup.version(nil, success: { [weak self] version in
             guard let self = self, let version = version else { return }
+            if !force, let verId = version.version, !verId.isEmpty, CredentialStore.loadLastRestoredBackupVersion() == verId {
+                self.hasRestoredFullKeyBackupThisSession = true
+                return
+            }
             _ = backup.restore(usingPrivateKeyKeyBackup: version, room: nil, session: nil, success: { _, imported in
                 DispatchQueue.main.async {
                     self.hasRestoredFullKeyBackupThisSession = true
+                    if let verId = version.version, !verId.isEmpty {
+                        CredentialStore.saveLastRestoredBackupVersion(verId)
+                    }
                     self.cachedLastPreviews.removeAll()
                     self.resetSummaryAttempted.removeAll()
                     self.previewDecryptAttempted.removeAll()
@@ -906,6 +921,9 @@ final class MatrixService {
 
             let onSuccess: (UInt, UInt) -> Void = { [weak self] total, imported in
                 CredentialStore.saveRecoveryKey(secret)
+                if let ver = version.version, !ver.isEmpty {
+                    CredentialStore.saveLastRestoredBackupVersion(ver)
+                }
                 _ = backup.forceRefresh(nil, failure: nil)
                 DispatchQueue.main.async {
                     self?.cachedLastPreviews.removeAll()
@@ -917,8 +935,24 @@ final class MatrixService {
                     completion(.success("Berhasil memulihkan \(imported) dari \(total) kunci pesan."))
                 }
             }
-            let onFailure: (Error) -> Void = { error in
-                DispatchQueue.main.async { completion(.failure(error)) }
+            let onFailure: (Error) -> Void = { [weak self] error in
+                self?.fetchAndImportRoomKeysViaREST(crypto: crypto, completion: { restImported in
+                    DispatchQueue.main.async {
+                        if restImported > 0 {
+                            CredentialStore.saveRecoveryKey(secret)
+                            if let ver = version.version, !ver.isEmpty {
+                                CredentialStore.saveLastRestoredBackupVersion(ver)
+                            }
+                            self?.cachedLastPreviews.removeAll()
+                            self?.resetSummaryAttempted.removeAll()
+                            NotificationCenter.default.post(name: .matrixKeysRestored, object: nil)
+                            NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
+                            completion(.success("Berhasil memulihkan \(restImported) kunci sesi dari backup server."))
+                        } else {
+                            completion(.failure(error))
+                        }
+                    }
+                })
             }
 
             if isRecoveryKey {
@@ -929,6 +963,116 @@ final class MatrixService {
         }, failure: { error in
             DispatchQueue.main.async { completion(.failure(fallbackError ?? error)) }
         })
+    }
+
+    /// Fallback REST langsung ke `/_matrix/client/v3/room_keys/version` dan `/_matrix/client/v3/room_keys/keys?version=...`.
+    /// Memvalidasi struktur `MXMegolmSessionData` sebelum diimpor ke crypto store lokal.
+    func fetchAndImportRoomKeysViaREST(crypto: MXCrypto, completion: @escaping (Int) -> Void) {
+        guard let credentials = session?.matrixRestClient.credentials ?? CredentialStore.load(),
+              let homeServer = credentials.homeServer,
+              let token = credentials.accessToken else {
+            completion(0)
+            return
+        }
+        let base = normalizeHomeServerURL(homeServer)
+        guard let versionURL = URL(string: "\(base)/_matrix/client/v3/room_keys/version") else {
+            completion(0)
+            return
+        }
+
+        var vReq = URLRequest(url: versionURL)
+        vReq.timeoutInterval = 12
+        vReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        URLSession.shared.dataTask(with: vReq) { [weak self] data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status),
+                  let data = data,
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let version = json["version"] as? String,
+                  !version.isEmpty,
+                  let keysURL = URL(string: "\(base)/_matrix/client/v3/room_keys/keys?version=\(version.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? version)") else {
+                completion(0)
+                return
+            }
+
+            var kReq = URLRequest(url: keysURL)
+            kReq.timeoutInterval = 20
+            kReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+            URLSession.shared.dataTask(with: kReq) { kData, kResp, _ in
+                let kStatus = (kResp as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(kStatus),
+                      let kData = kData,
+                      let kJson = (try? JSONSerialization.jsonObject(with: kData)) as? [String: Any],
+                      let roomsDict = kJson["rooms"] as? [String: Any] else {
+                    completion(0)
+                    return
+                }
+
+                var validatedSessions: [MXMegolmSessionData] = []
+                for (roomId, roomObj) in roomsDict {
+                    guard let roomDict = roomObj as? [String: Any],
+                          let sessionsDict = roomDict["sessions"] as? [String: Any] else { continue }
+                    for (sessionId, sessObj) in sessionsDict {
+                        guard let sessDict = sessObj as? [String: Any],
+                              let sessionDataDict = sessDict["session_data"] as? [String: Any],
+                              let senderKey = sessionDataDict["sender_key"] as? String,
+                              let sessionKey = sessionDataDict["session_key"] as? String else {
+                            continue
+                        }
+                        let megolm = MXMegolmSessionData()
+                        megolm.algorithm = (sessionDataDict["algorithm"] as? String) ?? kMXCryptoMegolmAlgorithm
+                        megolm.roomId = roomId
+                        megolm.sessionId = sessionId
+                        megolm.senderKey = senderKey
+                        megolm.sessionKey = sessionKey
+                        megolm.forwardingCurve25519KeyChain = (sessionDataDict["forwarding_curve25519_key_chain"] as? [String]) ?? []
+                        megolm.senderClaimedKeys = (sessionDataDict["sender_claimed_keys"] as? [String: String]) ?? [:]
+                        validatedSessions.append(megolm)
+                    }
+                }
+
+                guard !validatedSessions.isEmpty, let cryptoStore = crypto.store else {
+                    completion(0)
+                    return
+                }
+
+                var missingCount = 0
+                for s in validatedSessions {
+                    if cryptoStore.inboundGroupSession(withId: s.sessionId, andSenderKey: s.senderKey) == nil {
+                        missingCount += 1
+                    }
+                }
+
+                // Trigger SDK backup restore with validated version (decryption uses SSSS / HKDF / AES-256-CTR / HMAC-SHA-256)
+                if missingCount > 0, let backup = crypto.backup {
+                    _ = backup.version(nil, success: { backupVer in
+                        guard let backupVer = backupVer else {
+                            completion(0)
+                            return
+                        }
+                        let onDone: (UInt, UInt) -> Void = { _, imported in
+                            if imported > 0 {
+                                CredentialStore.saveLastRestoredBackupVersion(version)
+                                self?.preDecryptRecentStoredMessages()
+                            }
+                            completion(Int(imported))
+                        }
+                        if backup.hasPrivateKeyInCryptoStore {
+                            _ = backup.restore(usingPrivateKeyKeyBackup: backupVer, room: nil, session: nil, success: onDone, failure: { _ in completion(0) })
+                        } else if let savedKey = CredentialStore.loadRecoveryKey(), !savedKey.isEmpty {
+                            _ = backup.restore(backupVer, withRecoveryKey: savedKey, room: nil, session: nil, success: onDone, failure: { _ in completion(0) })
+                        } else {
+                            completion(0)
+                        }
+                    }, failure: { _ in completion(0) })
+                } else {
+                    CredentialStore.saveLastRestoredBackupVersion(version)
+                    completion(0)
+                }
+            }.resume()
+        }.resume()
     }
 
     // MARK: - Room List Filtering (Pinned, Archived, Muted, Hidden)
@@ -2042,6 +2186,13 @@ final class MatrixService {
         completion(nil)
     }
 
+    func cleanupTempVideoFile(at url: URL) {
+        let tempDir = NSTemporaryDirectory()
+        if url.path.hasPrefix(tempDir) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     func loadMediaFile(for event: MXEvent, preferredExtension: String? = nil, completion: @escaping (URL?) -> Void) {
         let cacheKey = (event.eventId ?? UUID().uuidString) as NSString
         if let cachedURL = mediaURLCache.object(forKey: cacheKey),
@@ -2192,6 +2343,11 @@ final class MatrixService {
 
         let serverName = String(parts[0])
         let mediaId = String(parts[1])
+        if serverName == "local.beeper.com" {
+            // Media internal Beeper membalas HTTP 404 pada endpoint Matrix standar; jangan retry berulang.
+            completion(nil)
+            return
+        }
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let encServer = serverName.addingPercentEncoding(withAllowedCharacters: allowed) ?? serverName

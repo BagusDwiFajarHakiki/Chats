@@ -14,6 +14,7 @@ enum CredentialStore {
     private static let service = "com.chats.app.credentials"
     private static let account = "primaryMatrixAccount"
     private static let recoveryAccount = "primaryRecoveryKey"
+    private static let backupVersionKey = "chats_last_restored_backup_version"
 
     static func save(credentials: MXCredentials) {
         guard let homeServer = credentials.homeServer,
@@ -72,6 +73,7 @@ enum CredentialStore {
     static func delete() {
         deleteCredentialsOnly()
         deleteRecoveryKey()
+        deleteLastRestoredBackupVersion()
     }
 
     private static func deleteCredentialsOnly() {
@@ -120,5 +122,21 @@ enum CredentialStore {
             kSecAttrAccount as String: recoveryAccount
         ]
         SecItemDelete(query as CFDictionary)
+    }
+
+    // MARK: - Last Restored Key Backup Version Cache
+
+    static func saveLastRestoredBackupVersion(_ version: String) {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        UserDefaults.standard.set(trimmed, forKey: backupVersionKey)
+    }
+
+    static func loadLastRestoredBackupVersion() -> String? {
+        return UserDefaults.standard.string(forKey: backupVersionKey)
+    }
+
+    static func deleteLastRestoredBackupVersion() {
+        UserDefaults.standard.removeObject(forKey: backupVersionKey)
     }
 }

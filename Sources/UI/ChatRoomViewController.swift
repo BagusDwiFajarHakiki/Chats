@@ -955,8 +955,18 @@ final class ChatRoomViewController: UIViewController {
 
     @objc private func handleKeysRestored() {
         DispatchQueue.main.async { [weak self] in
-            self?.retryDecryptingCurrentEvents(force: true)
-            self?.scheduleTableReload()
+            guard let self = self else { return }
+            self.retryDecryptingCurrentEvents(force: true)
+            let rowCount = self.tableView.numberOfRows(inSection: 0)
+            let validPaths = self.events.enumerated().compactMap { idx, ev -> IndexPath? in
+                guard ev.eventType == .roomEncrypted || ev.clear != nil else { return nil }
+                guard idx < rowCount else { return nil }
+                return IndexPath(row: idx, section: 0)
+            }
+            guard !validPaths.isEmpty else { return }
+            UIView.performWithoutAnimation {
+                self.tableView.reloadRows(at: validPaths, with: .none)
+            }
         }
     }
 
@@ -1863,12 +1873,39 @@ final class ChatRoomViewController: UIViewController {
                 self?.showAlert(title: "Video", message: "Gagal memuat video.")
                 return
             }
+            // Salin ke NSTemporaryDirectory() berekstensi .mp4 agar bisa dibersihkan setelah selesai diputar
+            let tempURL = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("play_\(UUID().uuidString).mp4")
+            let playURL: URL
+            if (try? FileManager.default.copyItem(at: url, to: tempURL)) != nil {
+                playURL = tempURL
+            } else {
+                playURL = url
+            }
+
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try? AVAudioSession.sharedInstance().setActive(true)
+            let item = AVPlayerItem(url: playURL)
+            let player = AVPlayer(playerItem: item)
             let playerVC = AVPlayerViewController()
-            playerVC.player = AVPlayer(url: url)
+            playerVC.player = player
+
+            var endObserver: NSObjectProtocol?
+            endObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { _ in
+                if let obs = endObserver {
+                    NotificationCenter.default.removeObserver(obs)
+                }
+                if playURL == tempURL {
+                    MatrixService.shared.cleanupTempVideoFile(at: tempURL)
+                }
+            }
+
             self.present(playerVC, animated: true) {
-                playerVC.player?.play()
+                player.play()
             }
         }
     }
