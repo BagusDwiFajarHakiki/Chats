@@ -42,6 +42,8 @@ final class ChatRoomViewController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let loadOlderButton = UIButton(type: .system)
     private let scrollToBottomButton = UIButton(type: .system)
+    private let scrollUnreadBadgeLabel = UILabel()
+    private var unreadIncomingWhileScrolledUp = 0
     private let floatingDateContainer = UIView()
     private let floatingDateLabel = UILabel()
     private var floatingDateHideWorkItem: DispatchWorkItem?
@@ -74,7 +76,7 @@ final class ChatRoomViewController: UIViewController {
     private var textViewHeightConstraint: NSLayoutConstraint?
 
     private let replyLocalizer = ReplyStringLocalizer()
-    private static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+    private static let quickReactions = ["👍", "😅", "😁", "😌", "😭", "🙏"]
 
     init(room: MXRoom) {
         self.room = room
@@ -180,6 +182,9 @@ final class ChatRoomViewController: UIViewController {
         }
         kb.onScrollDelta = { [weak self] dy in
             guard let self = self else { return }
+            if !self.reactionOverlay.isHidden {
+                self.exitContextualActionMode()
+            }
             let minY = -self.tableView.contentInset.top
             let maxY = max(minY, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
             let nextY = min(max(minY, self.tableView.contentOffset.y - dy * 1.15), maxY)
@@ -902,15 +907,42 @@ final class ChatRoomViewController: UIViewController {
         scrollToBottomButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollToBottomButton)
 
+        scrollUnreadBadgeLabel.backgroundColor = Theme.waAccentGreen
+        scrollUnreadBadgeLabel.textColor = .white
+        scrollUnreadBadgeLabel.font = UIFont.boldSystemFont(ofSize: 10.5)
+        scrollUnreadBadgeLabel.textAlignment = .center
+        scrollUnreadBadgeLabel.layer.cornerRadius = 9
+        scrollUnreadBadgeLabel.clipsToBounds = true
+        scrollUnreadBadgeLabel.isHidden = true
+        scrollUnreadBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scrollUnreadBadgeLabel)
+
         NSLayoutConstraint.activate([
             scrollToBottomButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             scrollToBottomButton.bottomAnchor.constraint(equalTo: contextBarView.topAnchor, constant: -12),
             scrollToBottomButton.widthAnchor.constraint(equalToConstant: 38),
-            scrollToBottomButton.heightAnchor.constraint(equalToConstant: 38)
+            scrollToBottomButton.heightAnchor.constraint(equalToConstant: 38),
+
+            scrollUnreadBadgeLabel.centerXAnchor.constraint(equalTo: scrollToBottomButton.trailingAnchor, constant: -4),
+            scrollUnreadBadgeLabel.centerYAnchor.constraint(equalTo: scrollToBottomButton.topAnchor, constant: 4),
+            scrollUnreadBadgeLabel.heightAnchor.constraint(equalToConstant: 18),
+            scrollUnreadBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18)
         ])
     }
 
+    private func updateScrollUnreadBadge() {
+        if unreadIncomingWhileScrolledUp > 0 && !scrollToBottomButton.isHidden {
+            scrollUnreadBadgeLabel.text = unreadIncomingWhileScrolledUp > 99 ? "99+" : " \(unreadIncomingWhileScrolledUp) "
+            scrollUnreadBadgeLabel.isHidden = false
+            view.bringSubviewToFront(scrollUnreadBadgeLabel)
+        } else {
+            scrollUnreadBadgeLabel.isHidden = true
+        }
+    }
+
     @objc private func handleScrollToBottomTap() {
+        unreadIncomingWhileScrolledUp = 0
+        updateScrollUnreadBadge()
         scrollToBottom(animated: true)
     }
 
@@ -1217,7 +1249,14 @@ final class ChatRoomViewController: UIViewController {
 
         if direction == .forwards && !isPaginating {
             refreshReadReceipts()
-            scrollToBottom(animated: true)
+            let myId = MatrixService.shared.session?.myUserId?.lowercased()
+            let isIncoming = (event.sender?.lowercased() != myId)
+            if !scrollToBottomButton.isHidden && isIncoming {
+                unreadIncomingWhileScrolledUp += 1
+                updateScrollUnreadBadge()
+            } else {
+                scrollToBottom(animated: true)
+            }
         }
     }
 
@@ -1408,19 +1447,8 @@ final class ChatRoomViewController: UIViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.events.isEmpty else { return }
             self.tableView.layoutIfNeeded()
-            let lastRow = self.events.count - 1
-            guard self.tableView.numberOfRows(inSection: 0) > lastRow else { return }
-            let indexPath = IndexPath(row: lastRow, section: 0)
-            self.tableView.scrollToRow(at: indexPath, at: .bottom, animated: animated)
-            if animated {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { [weak self] in
-                    guard let self = self, !self.events.isEmpty else { return }
-                    let targetRow = self.events.count - 1
-                    if self.tableView.numberOfRows(inSection: 0) > targetRow {
-                        self.tableView.scrollToRow(at: IndexPath(row: targetRow, section: 0), at: .bottom, animated: false)
-                    }
-                }
-            }
+            let maxY = max(-self.tableView.contentInset.top, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
+            self.tableView.setContentOffset(CGPoint(x: 0, y: maxY), animated: animated)
         }
     }
 
@@ -2261,6 +2289,12 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
         }
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if !reactionOverlay.isHidden {
+            exitContextualActionMode()
+        }
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         maybeAutoPaginateIfAtTop(scrollView)
 
@@ -2331,11 +2365,14 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
             scrollToBottomButton.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
             scrollToBottomButton.isHidden = false
             view.bringSubviewToFront(scrollToBottomButton)
+            updateScrollUnreadBadge()
             UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.5, options: [.curveEaseOut]) {
                 self.scrollToBottomButton.alpha = 1
                 self.scrollToBottomButton.transform = .identity
             }
         } else if !show && !scrollToBottomButton.isHidden {
+            unreadIncomingWhileScrolledUp = 0
+            updateScrollUnreadBadge()
             UIView.animate(withDuration: 0.16, animations: {
                 self.scrollToBottomButton.alpha = 0
                 self.scrollToBottomButton.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
@@ -2930,7 +2967,8 @@ private final class MessageBubbleCell: UITableViewCell {
 
         if showDayHeader {
             dayPillLabel.isHidden = false
-            dayPillLabel.text = "   \(Theme.formatDayHeader(event.originServerTs))   "
+            dayPillLabel.text = "  \(Theme.formatDayHeader(event.originServerTs))  "
+            dayPillLabel.textAlignment = .center
             dayPillTopConstraint?.constant = 8
             dayPillHeightConstraint?.constant = 24
         } else {

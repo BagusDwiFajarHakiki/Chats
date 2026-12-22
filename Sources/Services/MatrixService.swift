@@ -1428,22 +1428,22 @@ final class MatrixService {
             return RoomLastMessageInfo(preview: "Undangan obrolan baru", isOutgoing: false, sentState: MXEventSentStateSent, isReadByOther: false)
         }
 
-        var rawPreview = lastMessagePreview(for: room)
-        if rawPreview.hasPrefix("> ") {
-            rawPreview = stripReplyFallback(from: rawPreview)
-        }
-
+        let cachedSender = cachedLastSenders[room.roomId]
+        let cachedEid = cachedLastEventIds[room.roomId]
         let myUserId = session?.myUserId
         let last = summary.lastMessage
         let rawLastSender = last?.sender
-        let cachedSender = cachedLastSenders[room.roomId]
-        let cachedEid = cachedLastEventIds[room.roomId]
         let resolvedTs = last?.originServerTs ?? 0
         let lastEventId = (last?.eventId.isEmpty == false) ? last?.eventId : nil
         let isServerSameOrOlder = (lastEventId == cachedEid)
             || (rawLastSender?.lowercased() == myUserId?.lowercased())
             || (cachedLastOutgoingTs[room.roomId] ?? 0) >= resolvedTs
         let preferCachedOutgoing = (cachedSender?.lowercased() == myUserId?.lowercased()) && isServerSameOrOlder
+
+        var rawPreview = lastMessagePreview(for: room)
+        if rawPreview.hasPrefix("> ") {
+            rawPreview = stripReplyFallback(from: rawPreview)
+        }
         if !preferCachedOutgoing, let serverSender = rawLastSender, !serverSender.isEmpty {
             cachedLastSenders[room.roomId] = serverSender
             cachedLastOutgoingTs.removeValue(forKey: room.roomId)

@@ -165,7 +165,7 @@ final class CustomKeyboardView: UIView {
         NSLayoutConstraint.activate([
             t9PopupContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             t9PopupContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -56),
-            t9PopupContainer.topAnchor.constraint(equalTo: topAnchor, constant: -48),
+            t9PopupContainer.topAnchor.constraint(equalTo: topAnchor, constant: -54),
             t9PopupContainer.heightAnchor.constraint(equalToConstant: 40),
 
             t9PopupBar.topAnchor.constraint(equalTo: t9PopupContainer.topAnchor),
@@ -312,28 +312,8 @@ final class CustomKeyboardView: UIView {
     }
 
     @objc private func handleEmojiLongPress(_ gesture: UILongPressGestureRecognizer) {
-        if mode == .t9 {
-            guard gesture.state == .began else { return }
-            setMode(.emoji)
-            return
-        }
-        guard let btn = gesture.view as? UIButton else { return }
-        if gesture.state == .began {
-            let rect = btn.convert(btn.bounds, to: self)
-            qwertyPopupView.text = nil
-            qwertyPopupIcon.image = IconFactory.smiley(size: 18, color: .white).withRenderingMode(.alwaysOriginal)
-            qwertyPopupIcon.isHidden = false
-            qwertyPopupView.center = CGPoint(x: rect.midX, y: rect.minY - 22)
-            qwertyPopupView.isHidden = false
-            bringSubviewToFront(qwertyPopupView)
-        } else if gesture.state == .ended {
-            qwertyPopupIcon.isHidden = true
-            qwertyPopupView.isHidden = true
-            setMode(.emoji)
-        } else if gesture.state == .cancelled || gesture.state == .failed {
-            qwertyPopupIcon.isHidden = true
-            qwertyPopupView.isHidden = true
-        }
+        guard gesture.state == .began else { return }
+        setMode(mode == .emoji ? previousTextMode : .emoji)
     }
 
     @objc private func handleShiftLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -365,11 +345,16 @@ final class CustomKeyboardView: UIView {
         if isInChat {
             rightBtn = makeShortcutButton(title: "") { [weak self] in
                 guard let self = self else { return }
-                self.setMode(self.mode == .emoji ? self.previousTextMode : .emoji)
+                if self.mode == .emoji {
+                    self.setMode(self.previousTextMode)
+                }
             }
             let emojiColor: UIColor = Theme.isDark ? .white : Theme.waTealGreen
             rightBtn.setImage(IconFactory.smiley(size: 16, color: emojiColor).withRenderingMode(.alwaysOriginal), for: .normal)
             rightBtn.tintColor = emojiColor
+            let emojiLP = UILongPressGestureRecognizer(target: self, action: #selector(handleEmojiLongPress(_:)))
+            emojiLP.minimumPressDuration = 0.30
+            rightBtn.addGestureRecognizer(emojiLP)
         } else {
             rightBtn = makeShortcutButton(title: "") { [weak self] in
                 self?.onShortcutSettings?()

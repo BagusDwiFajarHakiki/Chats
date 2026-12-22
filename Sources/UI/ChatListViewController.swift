@@ -780,7 +780,9 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 78, bottom: 0, right: 0)
         tableView.tableFooterView = UIView()
         tableView.register(ChatListCell.self, forCellReuseIdentifier: ChatListCell.reuseId)
+        tableView.contentInsetAdjustmentBehavior = .never
         tableView.contentInset.top = 24
+        tableView.scrollIndicatorInsets.top = 24
         view.addSubview(tableView)
 
         customStatusBar.isHidden = true
@@ -810,6 +812,7 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         navigationController?.setNavigationBarHidden(true, animated: false)
         KeyboardShellViewController.shared?.setStatusBarTitle("Diarsipkan")
         KeyboardShellViewController.shared?.applyShellTheme()
+        tableView.contentOffset = CGPoint(x: 0, y: -24)
         bindSharedKeyboard()
     }
 
