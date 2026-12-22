@@ -662,6 +662,8 @@ final class ChatRoomViewController: UIViewController {
         dismissTap.delegate = self
         tableView.addGestureRecognizer(dismissTap)
 
+        tableView.contentInset = UIEdgeInsets(top: 28, left: 0, bottom: 14, right: 0)
+        tableView.scrollIndicatorInsets = UIEdgeInsets(top: 28, left: 0, bottom: 14, right: 0)
         view.addSubview(tableView)
     }
 
@@ -943,7 +945,14 @@ final class ChatRoomViewController: UIViewController {
     @objc private func handleScrollToBottomTap() {
         unreadIncomingWhileScrolledUp = 0
         updateScrollUnreadBadge()
-        scrollToBottom(animated: true)
+        guard !events.isEmpty else { return }
+        tableView.layoutIfNeeded()
+        let lastRow = events.count - 1
+        if tableView.numberOfRows(inSection: 0) > lastRow {
+            tableView.scrollToRow(at: IndexPath(row: lastRow, section: 0), at: .bottom, animated: true)
+        } else {
+            scrollToBottom(animated: true)
+        }
     }
 
     private func updateActionButtonAppearance() {
@@ -1447,8 +1456,13 @@ final class ChatRoomViewController: UIViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.events.isEmpty else { return }
             self.tableView.layoutIfNeeded()
-            let maxY = max(-self.tableView.contentInset.top, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
-            self.tableView.setContentOffset(CGPoint(x: 0, y: maxY), animated: animated)
+            let lastRow = self.events.count - 1
+            if self.tableView.numberOfRows(inSection: 0) > lastRow {
+                self.tableView.scrollToRow(at: IndexPath(row: lastRow, section: 0), at: .bottom, animated: animated)
+            } else {
+                let maxY = max(-self.tableView.contentInset.top, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
+                self.tableView.setContentOffset(CGPoint(x: 0, y: maxY), animated: animated)
+            }
         }
     }
 
@@ -2490,10 +2504,17 @@ private struct MessageBubbleCallbacks {
     let onLayoutNeedsUpdate: () -> Void
 }
 
+private final class DayPillLabel: UILabel {
+    override var intrinsicContentSize: CGSize {
+        let base = super.intrinsicContentSize
+        return CGSize(width: base.width + 24, height: max(base.height, 24))
+    }
+}
+
 private final class MessageBubbleCell: UITableViewCell {
     static let reuseId = "MessageBubbleCell"
 
-    private let dayPillLabel = UILabel()
+    private let dayPillLabel = DayPillLabel()
     private var dayPillTopConstraint: NSLayoutConstraint?
     private var dayPillHeightConstraint: NSLayoutConstraint?
 
@@ -2967,7 +2988,7 @@ private final class MessageBubbleCell: UITableViewCell {
 
         if showDayHeader {
             dayPillLabel.isHidden = false
-            dayPillLabel.text = "  \(Theme.formatDayHeader(event.originServerTs))  "
+            dayPillLabel.text = Theme.formatDayHeader(event.originServerTs)
             dayPillLabel.textAlignment = .center
             dayPillTopConstraint?.constant = 8
             dayPillHeightConstraint?.constant = 24
