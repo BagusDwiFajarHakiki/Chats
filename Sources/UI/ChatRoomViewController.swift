@@ -244,7 +244,7 @@ final class ChatRoomViewController: UIViewController {
         contextBarView.layer.shadowColor = UIColor.black.cgColor
         contextBarView.layer.shadowOpacity = 0.08
         contextBarView.layer.shadowRadius = 4
-        contextBarView.layer.shadowOffset = CGSize(width: 0, height: 1).withAlphaComponent(0.96)
+        contextBarView.layer.shadowOffset = CGSize(width: 0, height: 1)
         contextLabel.textColor = Theme.primaryText
         contextCloseButton.setImage(IconFactory.close(size: 14, color: Theme.secondaryText), for: .normal)
         contextCloseButton.tintColor = Theme.secondaryText
