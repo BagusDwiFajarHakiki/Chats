@@ -1033,44 +1033,32 @@ final class MatrixService {
                     }
                 }
 
-                guard !validatedSessions.isEmpty, let cryptoStore = crypto.store else {
+                guard !validatedSessions.isEmpty, let backup = crypto.backup else {
                     completion(0)
                     return
                 }
 
-                var missingCount = 0
-                for s in validatedSessions {
-                    if cryptoStore.inboundGroupSession(withId: s.sessionId, andSenderKey: s.senderKey) == nil {
-                        missingCount += 1
-                    }
-                }
-
                 // Trigger SDK backup restore with validated version (decryption uses SSSS / HKDF / AES-256-CTR / HMAC-SHA-256)
-                if missingCount > 0, let backup = crypto.backup {
-                    _ = backup.version(nil, success: { backupVer in
-                        guard let backupVer = backupVer else {
-                            completion(0)
-                            return
+                _ = backup.version(nil, success: { backupVer in
+                    guard let backupVer = backupVer else {
+                        completion(0)
+                        return
+                    }
+                    let onDone: (UInt, UInt) -> Void = { _, imported in
+                        if imported > 0 {
+                            CredentialStore.saveLastRestoredBackupVersion(version)
+                            self?.preDecryptRecentStoredMessages()
                         }
-                        let onDone: (UInt, UInt) -> Void = { _, imported in
-                            if imported > 0 {
-                                CredentialStore.saveLastRestoredBackupVersion(version)
-                                self?.preDecryptRecentStoredMessages()
-                            }
-                            completion(Int(imported))
-                        }
-                        if backup.hasPrivateKeyInCryptoStore {
-                            _ = backup.restore(usingPrivateKeyKeyBackup: backupVer, room: nil, session: nil, success: onDone, failure: { _ in completion(0) })
-                        } else if let savedKey = CredentialStore.loadRecoveryKey(), !savedKey.isEmpty {
-                            _ = backup.restore(backupVer, withRecoveryKey: savedKey, room: nil, session: nil, success: onDone, failure: { _ in completion(0) })
-                        } else {
-                            completion(0)
-                        }
-                    }, failure: { _ in completion(0) })
-                } else {
-                    CredentialStore.saveLastRestoredBackupVersion(version)
-                    completion(0)
-                }
+                        completion(Int(imported))
+                    }
+                    if backup.hasPrivateKeyInCryptoStore {
+                        _ = backup.restore(usingPrivateKeyKeyBackup: backupVer, room: nil, session: nil, success: onDone, failure: { _ in completion(0) })
+                    } else if let savedKey = CredentialStore.loadRecoveryKey(), !savedKey.isEmpty {
+                        _ = backup.restore(backupVer, withRecoveryKey: savedKey, room: nil, session: nil, success: onDone, failure: { _ in completion(0) })
+                    } else {
+                        completion(0)
+                    }
+                }, failure: { _ in completion(0) })
             }.resume()
         }.resume()
     }
