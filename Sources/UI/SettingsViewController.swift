@@ -62,6 +62,7 @@ final class SettingsViewController: UITableViewController {
         shell.updateKeyboardVisibility()
         let kb = shell.keyboardView
         kb.setInChatMode(false)
+        kb.onScrollDelta = nil
         kb.onInsertText = { _ in }
         kb.onDeleteBackward = {}
         kb.onReplaceLastCharacter = { _ in }

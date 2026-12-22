@@ -310,6 +310,7 @@ final class ChatListViewController: UIViewController {
         shell.updateKeyboardVisibility()
         let kb = shell.keyboardView
         kb.setInChatMode(false)
+        kb.onScrollDelta = nil
         kb.onInsertText = { _ in }
         kb.onDeleteBackward = {}
         kb.onReplaceLastCharacter = { _ in }
@@ -817,6 +818,7 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         shell.updateKeyboardVisibility()
         let kb = shell.keyboardView
         kb.setInChatMode(false)
+        kb.onScrollDelta = nil
         kb.onInsertText = { _ in }
         kb.onDeleteBackward = {}
         kb.onReplaceLastCharacter = { _ in }

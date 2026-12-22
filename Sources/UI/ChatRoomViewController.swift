@@ -177,6 +177,13 @@ final class ChatRoomViewController: UIViewController {
             self.navigationController?.setNavigationBarHidden(false, animated: false)
             self.navigationController?.pushViewController(SettingsViewController(), animated: true)
         }
+        kb.onScrollDelta = { [weak self] dy in
+            guard let self = self else { return }
+            let minY = -self.tableView.contentInset.top
+            let maxY = max(minY, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
+            let nextY = min(max(minY, self.tableView.contentOffset.y - dy * 1.15), maxY)
+            self.tableView.contentOffset = CGPoint(x: 0, y: nextY)
+        }
         kb.onScrollUp = { [weak self] in
             guard let self = self else { return }
             let nextY = max(-self.tableView.contentInset.top, self.tableView.contentOffset.y - 120)
@@ -518,6 +525,12 @@ final class ChatRoomViewController: UIViewController {
         actionsRow.axis = .horizontal
         actionsRow.spacing = 12
         actionsRow.distribution = .fillEqually
+
+        let replyBtn = UIButton(type: .system)
+        replyBtn.setImage(IconFactory.reply(size: 18, color: Theme.waTealGreen), for: .normal)
+        replyBtn.tintColor = Theme.waTealGreen
+        replyBtn.addTarget(self, action: #selector(handleContextualReply), for: .touchUpInside)
+        actionsRow.addArrangedSubview(replyBtn)
 
         let editBtn = UIButton(type: .system)
         editBtn.setImage(IconFactory.editPencil(size: 18, color: Theme.waTealGreen), for: .normal)
@@ -2517,14 +2530,6 @@ private final class MessageBubbleCell: UITableViewCell {
     }
 
     private func setupGestures() {
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipePan(_:)))
-        pan.cancelsTouchesInView = false
-        swipeDelegate.panGesture = pan
-        swipeDelegate.targetView = contentView
-        pan.delegate = swipeDelegate
-        self.swipePanGesture = pan
-        contentView.addGestureRecognizer(pan)
-
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.35
         bubbleView.addGestureRecognizer(longPress)
@@ -2570,7 +2575,7 @@ private final class MessageBubbleCell: UITableViewCell {
         dayPillLabel.textColor = Theme.secondaryText
         dayPillLabel.backgroundColor = UIColor.white.withAlphaComponent(0.9)
         dayPillLabel.textAlignment = .center
-        dayPillLabel.layer.cornerRadius = 10
+        dayPillLabel.layer.cornerRadius = 11
         dayPillLabel.clipsToBounds = true
         dayPillLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(dayPillLabel)
@@ -2821,7 +2826,7 @@ private final class MessageBubbleCell: UITableViewCell {
         bubbleView.addSubview(bubbleStack)
 
         let dayTop = dayPillLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
-        let dayHeight = dayPillLabel.heightAnchor.constraint(equalToConstant: 22)
+        let dayHeight = dayPillLabel.heightAnchor.constraint(equalToConstant: 24)
         dayPillTopConstraint = dayTop
         dayPillHeightConstraint = dayHeight
 
@@ -2841,7 +2846,6 @@ private final class MessageBubbleCell: UITableViewCell {
             dayTop,
             dayPillLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             dayHeight,
-            dayPillLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
 
             senderAvatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
             senderAvatarView.topAnchor.constraint(equalTo: bubbleView.topAnchor),
@@ -2904,9 +2908,9 @@ private final class MessageBubbleCell: UITableViewCell {
 
         if showDayHeader {
             dayPillLabel.isHidden = false
-            dayPillLabel.text = "  \(Theme.formatDayHeader(event.originServerTs))  "
+            dayPillLabel.text = "   \(Theme.formatDayHeader(event.originServerTs))   "
             dayPillTopConstraint?.constant = 8
-            dayPillHeightConstraint?.constant = 22
+            dayPillHeightConstraint?.constant = 24
         } else {
             dayPillLabel.isHidden = true
             dayPillTopConstraint?.constant = 0

@@ -17,6 +17,7 @@ final class CustomKeyboardView: UIView {
     var onShortcutSelect: (() -> Void)?
     var onScrollUp: (() -> Void)?
     var onScrollDown: (() -> Void)?
+    var onScrollDelta: ((CGFloat) -> Void)?
     var onToggleMode: ((LayoutMode) -> Void)?
 
     private var deleteRepeatTimer: Timer?
@@ -211,7 +212,13 @@ final class CustomKeyboardView: UIView {
             isPanningScroll = false
         } else if gesture.state == .changed {
             let dy = gesture.translation(in: self).y
-            if dy < -24 {
+            if let onScrollDelta = onScrollDelta {
+                if isPanningScroll || abs(dy) > 8 {
+                    isPanningScroll = true
+                    gesture.setTranslation(.zero, in: self)
+                    onScrollDelta(dy)
+                }
+            } else if dy < -24 {
                 isPanningScroll = true
                 gesture.setTranslation(.zero, in: self)
                 onScrollUp?()
@@ -356,13 +363,13 @@ final class CustomKeyboardView: UIView {
 
         let rightBtn: UIButton
         if isInChat {
-            rightBtn = makeShortcutButton(title: "⌫") { [weak self] in
-                self?.onDeleteBackward?()
+            rightBtn = makeShortcutButton(title: "") { [weak self] in
+                guard let self = self else { return }
+                self.setMode(self.mode == .emoji ? self.previousTextMode : .emoji)
             }
-            rightBtn.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .medium)
-            let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
-            delLP.minimumPressDuration = 0.35
-            rightBtn.addGestureRecognizer(delLP)
+            let emojiColor: UIColor = Theme.isDark ? .white : Theme.waTealGreen
+            rightBtn.setImage(IconFactory.smiley(size: 16, color: emojiColor).withRenderingMode(.alwaysOriginal), for: .normal)
+            rightBtn.tintColor = emojiColor
         } else {
             rightBtn = makeShortcutButton(title: "") { [weak self] in
                 self?.onShortcutSettings?()
@@ -583,6 +590,12 @@ final class CustomKeyboardView: UIView {
         keysContainer.addArrangedSubview(buildBottomRow())
     }
 
+    @objc private func handleDotLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        lastT9Key = nil
+        onInsertText?(".")
+    }
+
     private func buildT9Rows() {
         let rows: [[(String, String)]] = [
             [("1", "\"?()"), ("2", "abc"), ("3", "def")],
@@ -600,9 +613,12 @@ final class CustomKeyboardView: UIView {
                 let title = shownSub.isEmpty ? digit : "\(digit) \(shownSub)"
                 let keyBtn = makeKey(title: title, fontSize: shownSub.isEmpty ? 18 : 15) { [weak self] in
                     guard let self = self, !self.isPanningScroll else { return }
-                    if digit == "." || digit == "," {
+                    if digit == "," {
                         self.lastT9Key = nil
-                        self.onInsertText?(digit)
+                        self.onInsertText?(",")
+                    } else if digit == "." {
+                        self.lastT9Key = nil
+                        self.onDeleteBackward?()
                     } else {
                         self.handleT9Tap(digit: digit)
                     }
@@ -623,19 +639,12 @@ final class CustomKeyboardView: UIView {
                     shiftLP.minimumPressDuration = 0.35
                     keyBtn.addGestureRecognizer(shiftLP)
                 } else if digit == "." {
-                    let attr = NSMutableAttributedString()
-                    let att = NSTextAttachment()
-                    att.image = IconFactory.smiley(size: 14, color: textColor).withRenderingMode(.alwaysOriginal)
-                    att.bounds = CGRect(x: 0, y: -2, width: 14, height: 14)
-                    attr.append(NSAttributedString(attachment: att))
-                    attr.append(NSAttributedString(string: " .", attributes: [
-                        .font: UIFont.systemFont(ofSize: 18, weight: .regular),
-                        .foregroundColor: textColor
-                    ]))
-                    keyBtn.setAttributedTitle(attr, for: .normal)
-                    let emojiLP = UILongPressGestureRecognizer(target: self, action: #selector(handleEmojiLongPress(_:)))
-                    emojiLP.minimumPressDuration = 0.35
-                    keyBtn.addGestureRecognizer(emojiLP)
+                    keyBtn.setTitle(". ⌫", for: .normal)
+                    keyBtn.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+                    keyBtn.setTitleColor(textColor, for: .normal)
+                    let dotLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDotLongPress(_:)))
+                    dotLP.minimumPressDuration = 0.35
+                    keyBtn.addGestureRecognizer(dotLP)
                 } else {
                     let popLP = UILongPressGestureRecognizer(target: self, action: #selector(handleT9DigitLongPress(_:)))
                     popLP.minimumPressDuration = 0.32
@@ -677,24 +686,11 @@ final class CustomKeyboardView: UIView {
             guard let self = self else { return }
             self.setMode(self.mode == .symbols ? .qwerty : .symbols)
         }
-        let emojiColor: UIColor = Theme.isDark ? .white : .black
         let emojiBtn = makeSpecialKey(title: ",", widthMultiplier: 1.0) { [weak self] in
             guard let self = self, !self.isPanningScroll else { return }
             self.onInsertText?(",")
         }
         emojiBtn.titleLabel?.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
-        let hintColor: UIColor = Theme.isDark ? UIColor(white: 0.78, alpha: 1) : UIColor(white: 0.35, alpha: 1)
-        let smileyHint = UIImageView(image: IconFactory.smiley(size: 10, color: hintColor).withRenderingMode(.alwaysOriginal))
-        smileyHint.translatesAutoresizingMaskIntoConstraints = false
-        smileyHint.isUserInteractionEnabled = false
-        emojiBtn.addSubview(smileyHint)
-        NSLayoutConstraint.activate([
-            smileyHint.topAnchor.constraint(equalTo: emojiBtn.topAnchor, constant: 2),
-            smileyHint.trailingAnchor.constraint(equalTo: emojiBtn.trailingAnchor, constant: -3)
-        ])
-        let emojiLP = UILongPressGestureRecognizer(target: self, action: #selector(handleEmojiLongPress(_:)))
-        emojiLP.minimumPressDuration = 0.35
-        emojiBtn.addGestureRecognizer(emojiLP)
 
         let space = makeKey(title: "Spasi", fontSize: 13) { [weak self] in
             guard let self = self, !self.isPanningScroll else { return }

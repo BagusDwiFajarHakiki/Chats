@@ -1440,7 +1440,9 @@ final class MatrixService {
         let cachedEid = cachedLastEventIds[room.roomId]
         let resolvedTs = last?.originServerTs ?? 0
         let lastEventId = (last?.eventId.isEmpty == false) ? last?.eventId : nil
-        let isServerSameOrOlder = (lastEventId == cachedEid) || (cachedLastOutgoingTs[room.roomId] ?? 0) >= resolvedTs
+        let isServerSameOrOlder = (lastEventId == cachedEid)
+            || (rawLastSender?.lowercased() == myUserId?.lowercased())
+            || (cachedLastOutgoingTs[room.roomId] ?? 0) >= resolvedTs
         let preferCachedOutgoing = (cachedSender?.lowercased() == myUserId?.lowercased()) && isServerSameOrOlder
         if !preferCachedOutgoing, let serverSender = rawLastSender, !serverSender.isEmpty {
             cachedLastSenders[room.roomId] = serverSender
