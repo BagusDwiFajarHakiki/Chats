@@ -119,6 +119,7 @@ final class ChatRoomViewController: UIViewController {
         setupFloatingDatePill()
         setupScrollToBottomButton()
         setupReactionOverlay()
+        customStatusBar.isHidden = true
         customStatusBar.setTitle(MatrixService.shared.displayName(for: room))
         customStatusBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(customStatusBar)
@@ -192,7 +193,8 @@ final class ChatRoomViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
-        customStatusBar.applyTheme()
+        KeyboardShellViewController.shared?.setStatusBarTitle(MatrixService.shared.displayName(for: room))
+        KeyboardShellViewController.shared?.applyShellTheme()
         bindSharedKeyboard()
     }
 

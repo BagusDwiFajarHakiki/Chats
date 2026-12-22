@@ -34,6 +34,7 @@ final class ChatListViewController: UIViewController {
         setupSearchBar()
         setupVerificationBanner()
         setupTableView()
+        customStatusBar.isHidden = true
         customStatusBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(customStatusBar)
         NSLayoutConstraint.activate([
@@ -51,7 +52,8 @@ final class ChatListViewController: UIViewController {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
         isVisible = true
-        customStatusBar.applyTheme()
+        KeyboardShellViewController.shared?.setStatusBarTitle("Chats")
+        KeyboardShellViewController.shared?.applyShellTheme()
         bindSharedKeyboard()
         MatrixService.shared.refreshCrossSigningState()
         if lastAppliedThemeDark != Theme.isDark {
@@ -780,6 +782,7 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
         tableView.contentInset.top = 24
         view.addSubview(tableView)
 
+        customStatusBar.isHidden = true
         customStatusBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(customStatusBar)
 
@@ -804,7 +807,8 @@ final class ArchivedChatsViewController: UIViewController, UITableViewDataSource
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
-        customStatusBar.applyTheme()
+        KeyboardShellViewController.shared?.setStatusBarTitle("Diarsipkan")
+        KeyboardShellViewController.shared?.applyShellTheme()
         bindSharedKeyboard()
     }
 

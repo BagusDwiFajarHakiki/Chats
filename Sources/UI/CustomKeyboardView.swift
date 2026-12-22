@@ -65,8 +65,8 @@ final class CustomKeyboardView: UIView {
 
     init(initialMode: LayoutMode = .qwerty) {
         self.mode = initialMode
-        // Compact height tailored for iPhone 5s 4-inch screen (saves space vs 216pt+ Gboard)
-        super.init(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 186))
+        // Taller BlackBerry-style height (214pt) for more comfortable typing on iPhone 5s
+        super.init(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 214))
         setupUI()
         rebuildKeys()
     }
@@ -79,7 +79,7 @@ final class CustomKeyboardView: UIView {
     }
 
     override var intrinsicContentSize: CGSize {
-        return CGSize(width: UIView.noIntrinsicMetric, height: 186)
+        return CGSize(width: UIView.noIntrinsicMetric, height: 214)
     }
 
     func setMode(_ newMode: LayoutMode) {

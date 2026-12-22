@@ -27,6 +27,7 @@ final class SettingsViewController: UITableViewController {
         title = "Pengaturan"
         tableView.contentInset.top = 24
         tableView.scrollIndicatorInsets.top = 24
+        customStatusBar.isHidden = true
         customStatusBar.frame = CGRect(x: 0, y: -24, width: tableView.bounds.width, height: 22)
         tableView.addSubview(customStatusBar)
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeDidChange, object: nil)
@@ -49,7 +50,8 @@ final class SettingsViewController: UITableViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
-        customStatusBar.applyTheme()
+        KeyboardShellViewController.shared?.setStatusBarTitle("Pengaturan")
+        KeyboardShellViewController.shared?.applyShellTheme()
         bindSharedKeyboard()
         MatrixService.shared.refreshCrossSigningState()
         tableView.reloadData()
