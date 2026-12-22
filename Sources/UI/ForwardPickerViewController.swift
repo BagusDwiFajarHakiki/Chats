@@ -185,9 +185,8 @@ private final class ForwardRoomCell: UITableViewCell {
         subtitleLabel.textColor = Theme.secondaryText
 
         nameLabel.text = name
-        let kind = (room.summary?.isDirect ?? true) ? "Kontak" : "Grup"
         let info = MatrixService.shared.lastMessageInfo(for: room)
-        subtitleLabel.text = info.preview.isEmpty ? kind : "\(kind) · \(info.preview)"
+        subtitleLabel.text = info.preview
 
         avatarView.backgroundColor = Theme.avatarColor(for: room.roomId)
         avatarLabel.text = Theme.initials(from: name)

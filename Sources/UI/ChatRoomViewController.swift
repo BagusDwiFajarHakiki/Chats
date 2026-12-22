@@ -16,6 +16,7 @@ final class ChatRoomViewController: UIViewController {
 
     private var events: [MXEvent] = []
     private var cachedRowHeights: [String: CGFloat] = [:]
+    private var pendingBubbleAnimEventIds = Set<String>()
     private var eventIds = Set<String>()
     private var eventsById: [String: MXEvent] = [:]
     private var replyTargetEvent: MXEvent?
@@ -238,7 +239,12 @@ final class ChatRoomViewController: UIViewController {
         tableView.backgroundColor = Theme.waChatBackground
         composerContainer.backgroundColor = Theme.waChatBackground
         composerPillView.backgroundColor = Theme.cardBackground
-        contextBarView.backgroundColor = Theme.cardBackground.withAlphaComponent(0.96)
+        contextBarView.backgroundColor = Theme.cardBackground
+        contextBarView.layer.cornerRadius = 18
+        contextBarView.layer.shadowColor = UIColor.black.cgColor
+        contextBarView.layer.shadowOpacity = 0.08
+        contextBarView.layer.shadowRadius = 4
+        contextBarView.layer.shadowOffset = CGSize(width: 0, height: 1).withAlphaComponent(0.96)
         contextLabel.textColor = Theme.primaryText
         contextCloseButton.setImage(IconFactory.close(size: 14, color: Theme.secondaryText), for: .normal)
         contextCloseButton.tintColor = Theme.secondaryText
@@ -437,11 +443,13 @@ final class ChatRoomViewController: UIViewController {
                 tableView.reloadRows(at: [IndexPath(row: idx, section: 0)], with: .none)
             }
         }
-        UIView.animate(withDuration: 0.16, animations: {
+        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
             self.reactionOverlay.alpha = 0
+            self.reactionBar.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
         }, completion: { _ in
             self.reactionOverlay.isHidden = true
             self.reactionOverlay.alpha = 1
+            self.reactionBar.transform = .identity
         })
     }
 
@@ -488,8 +496,13 @@ final class ChatRoomViewController: UIViewController {
             MatrixService.shared.forward(event: event, to: targetRoom) { result in
                 switch result {
                 case .success:
+                    guard let self = self, let nav = self.navigationController else { return }
                     let chatVC = ChatRoomViewController(room: targetRoom)
-                    self?.navigationController?.pushViewController(chatVC, animated: true)
+                    if let root = nav.viewControllers.first {
+                        nav.setViewControllers([root, chatVC], animated: true)
+                    } else {
+                        nav.pushViewController(chatVC, animated: true)
+                    }
                 case .failure(let error):
                     self?.showAlert(title: "Gagal Meneruskan", message: error.localizedDescription)
                 }
@@ -662,8 +675,8 @@ final class ChatRoomViewController: UIViewController {
         dismissTap.delegate = self
         tableView.addGestureRecognizer(dismissTap)
 
-        tableView.contentInset = UIEdgeInsets(top: 28, left: 0, bottom: 14, right: 0)
-        tableView.scrollIndicatorInsets = UIEdgeInsets(top: 28, left: 0, bottom: 14, right: 0)
+        tableView.contentInset = UIEdgeInsets(top: 28, left: 0, bottom: 18, right: 0)
+        tableView.scrollIndicatorInsets = UIEdgeInsets(top: 28, left: 0, bottom: 18, right: 0)
         view.addSubview(tableView)
     }
 
@@ -674,7 +687,8 @@ final class ChatRoomViewController: UIViewController {
     }
 
     private func setupComposer() {
-        contextBarView.backgroundColor = UIColor.white.withAlphaComponent(0.96)
+        contextBarView.backgroundColor = Theme.cardBackground
+        contextBarView.layer.cornerRadius = 18
         contextBarView.clipsToBounds = true
         contextBarView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -802,9 +816,9 @@ final class ChatRoomViewController: UIViewController {
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: contextBarView.topAnchor),
 
-            contextBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            contextBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            contextBarView.bottomAnchor.constraint(equalTo: recordingBarView.topAnchor),
+            contextBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            contextBarView.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
+            contextBarView.bottomAnchor.constraint(equalTo: recordingBarView.topAnchor, constant: -4),
             ctxHeight,
 
             accentStrip.leadingAnchor.constraint(equalTo: contextBarView.leadingAnchor, constant: 10),
@@ -1455,13 +1469,18 @@ final class ChatRoomViewController: UIViewController {
         guard !events.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.events.isEmpty else { return }
+            self.view.layoutIfNeeded()
             self.tableView.layoutIfNeeded()
-            let lastRow = self.events.count - 1
-            if self.tableView.numberOfRows(inSection: 0) > lastRow {
-                self.tableView.scrollToRow(at: IndexPath(row: lastRow, section: 0), at: .bottom, animated: animated)
+            let maxY = max(
+                -self.tableView.contentInset.top,
+                self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom
+            )
+            if animated {
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.tableView.contentOffset = CGPoint(x: 0, y: maxY)
+                }
             } else {
-                let maxY = max(-self.tableView.contentInset.top, self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom)
-                self.tableView.setContentOffset(CGPoint(x: 0, y: maxY), animated: animated)
+                self.tableView.contentOffset = CGPoint(x: 0, y: maxY)
             }
         }
     }
@@ -1532,15 +1551,19 @@ final class ChatRoomViewController: UIViewController {
             if let id = event.eventId {
                 eventIds.insert(id)
                 eventsById[id] = event
+                pendingBubbleAnimEventIds.insert(id)
             }
             let prevCount = events.count
             let lastTs = events.last?.originServerTs ?? 0
             events.append(event)
-            if event.originServerTs >= lastTs && tableView.window != nil && tableView.numberOfRows(inSection: 0) == prevCount {
-                tableView.insertRows(at: [IndexPath(row: events.count - 1, section: 0)], with: .bottom)
-            } else {
-                events.sort { $0.originServerTs < $1.originServerTs }
-                tableView.reloadData()
+            UIView.performWithoutAnimation {
+                if event.originServerTs >= lastTs && tableView.window != nil && tableView.numberOfRows(inSection: 0) == prevCount {
+                    tableView.insertRows(at: [IndexPath(row: events.count - 1, section: 0)], with: .none)
+                } else {
+                    events.sort { $0.originServerTs < $1.originServerTs }
+                    tableView.reloadData()
+                }
+                tableView.layoutIfNeeded()
             }
             scrollToBottom(animated: true)
         }
@@ -2113,6 +2136,14 @@ extension ChatRoomViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         guard indexPath.row < events.count, let eid = events[indexPath.row].eventId else { return }
         cachedRowHeights[eid] = cell.bounds.height
+        if pendingBubbleAnimEventIds.remove(eid) != nil {
+            cell.alpha = 0
+            cell.transform = CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.95, y: 0.95)
+            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                cell.alpha = 1
+                cell.transform = .identity
+            }
+        }
     }
 
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -2706,6 +2737,8 @@ private final class MessageBubbleCell: UITableViewCell {
         replySenderLabel.numberOfLines = 1
         replyBodyLabel.font = UIFont.systemFont(ofSize: 12)
         replyBodyLabel.numberOfLines = 2
+        replyBodyLabel.lineBreakMode = .byTruncatingTail
+        replyBodyLabel.setContentCompressionResistancePriority(UILayoutPriority(760), for: .horizontal)
 
         let replyTextStack = UIStackView(arrangedSubviews: [replySenderLabel, replyBodyLabel])
         replyTextStack.axis = .vertical
