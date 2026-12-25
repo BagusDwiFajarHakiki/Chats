@@ -2081,8 +2081,13 @@ final class MatrixService {
     }
 
     func isMediaKnownFailed(for event: MXEvent) -> Bool {
-        if let eid = event.eventId, failedMediaKeys.contains(eid) {
-            return true
+        if let eid = event.eventId {
+            if mediaURLCache.object(forKey: eid as NSString) != nil || imageCache.object(forKey: eid as NSString) != nil {
+                return false
+            }
+            if failedMediaKeys.contains(eid) {
+                return true
+            }
         }
         let content = event.content ?? [:]
         if let fileDict = content["file"] as? [AnyHashable: Any],

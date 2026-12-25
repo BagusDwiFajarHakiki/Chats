@@ -72,6 +72,12 @@ final class ChatRoomViewController: UIViewController {
     private let attachButton = UIButton(type: .system)
     private let textView = UITextView()
     private let placeholderLabel = UILabel()
+    private let inlineRecView = UIView()
+    private let inlineRecDot = UIView()
+    private let inlineRecTimeLabel = UILabel()
+    private let inlineRecWaveStack = UIStackView()
+    private var inlineRecWaveBars: [UIView] = []
+    private var isRecordingVoice: Bool { return audioRecorder != nil }
     private let actionButton = UIButton(type: .system)
     private var composerBottomConstraint: NSLayoutConstraint?
     private var textViewHeightConstraint: NSLayoutConstraint?
@@ -225,6 +231,12 @@ final class ChatRoomViewController: UIViewController {
         playingEventId = nil
         if navigationController?.interactivePopGestureRecognizer?.delegate === self {
             navigationController?.interactivePopGestureRecognizer?.delegate = nil
+        }
+        if let last = events.last,
+           let myId = MatrixService.shared.session?.myUserId?.lowercased(),
+           last.sender?.lowercased() == myId {
+            MatrixService.shared.recordOutgoingLastMessage(event: last, serverEventId: last.eventId, in: room.roomId)
+            NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
         }
         room.markAllAsRead()
     }
@@ -675,8 +687,8 @@ final class ChatRoomViewController: UIViewController {
         dismissTap.delegate = self
         tableView.addGestureRecognizer(dismissTap)
 
-        tableView.contentInset = UIEdgeInsets(top: 28, left: 0, bottom: 18, right: 0)
-        tableView.scrollIndicatorInsets = UIEdgeInsets(top: 28, left: 0, bottom: 18, right: 0)
+        tableView.contentInset = UIEdgeInsets(top: 28, left: 0, bottom: 6, right: 0)
+        tableView.scrollIndicatorInsets = UIEdgeInsets(top: 28, left: 0, bottom: 6, right: 0)
         view.addSubview(tableView)
     }
 
@@ -710,7 +722,8 @@ final class ChatRoomViewController: UIViewController {
         contextBarView.addSubview(contextLabel)
         contextBarView.addSubview(contextCloseButton)
 
-        recordingBarView.backgroundColor = UIColor(red: 255/255, green: 242/255, blue: 242/255, alpha: 1)
+        recordingBarView.backgroundColor = Theme.recordingBarBackground
+        recordingBarView.layer.cornerRadius = 18
         recordingBarView.clipsToBounds = true
         recordingBarView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -781,6 +794,57 @@ final class ChatRoomViewController: UIViewController {
         composerPillView.addSubview(attachButton)
         composerPillView.addSubview(textView)
 
+        inlineRecView.isHidden = true
+        inlineRecView.translatesAutoresizingMaskIntoConstraints = false
+        inlineRecDot.backgroundColor = UIColor(red: 255/255, green: 105/255, blue: 112/255, alpha: 1)
+        inlineRecDot.layer.cornerRadius = 4.5
+        inlineRecDot.translatesAutoresizingMaskIntoConstraints = false
+        inlineRecTimeLabel.text = "0:00"
+        inlineRecTimeLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+        inlineRecTimeLabel.textColor = Theme.primaryText
+        inlineRecTimeLabel.translatesAutoresizingMaskIntoConstraints = false
+        inlineRecWaveStack.axis = .horizontal
+        inlineRecWaveStack.spacing = 2.5
+        inlineRecWaveStack.alignment = .center
+        inlineRecWaveStack.distribution = .equalSpacing
+        inlineRecWaveStack.translatesAutoresizingMaskIntoConstraints = false
+        for _ in 0..<22 {
+            let bar = UIView()
+            bar.backgroundColor = Theme.secondaryText.withAlphaComponent(0.7)
+            bar.layer.cornerRadius = 1.25
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            bar.widthAnchor.constraint(equalToConstant: 2.5).isActive = true
+            let h = bar.heightAnchor.constraint(equalToConstant: 5)
+            h.identifier = "waveH"
+            h.isActive = true
+            inlineRecWaveBars.append(bar)
+            inlineRecWaveStack.addArrangedSubview(bar)
+        }
+        inlineRecView.addSubview(inlineRecDot)
+        inlineRecView.addSubview(inlineRecTimeLabel)
+        inlineRecView.addSubview(inlineRecWaveStack)
+        composerPillView.addSubview(inlineRecView)
+        NSLayoutConstraint.activate([
+            inlineRecView.leadingAnchor.constraint(equalTo: attachButton.trailingAnchor, constant: 6),
+            inlineRecView.trailingAnchor.constraint(equalTo: composerPillView.trailingAnchor, constant: -12),
+            inlineRecView.centerYAnchor.constraint(equalTo: composerPillView.centerYAnchor),
+            inlineRecView.heightAnchor.constraint(equalToConstant: 28),
+
+            inlineRecDot.leadingAnchor.constraint(equalTo: inlineRecView.leadingAnchor),
+            inlineRecDot.centerYAnchor.constraint(equalTo: inlineRecView.centerYAnchor),
+            inlineRecDot.widthAnchor.constraint(equalToConstant: 9),
+            inlineRecDot.heightAnchor.constraint(equalToConstant: 9),
+
+            inlineRecTimeLabel.leadingAnchor.constraint(equalTo: inlineRecDot.trailingAnchor, constant: 8),
+            inlineRecTimeLabel.centerYAnchor.constraint(equalTo: inlineRecView.centerYAnchor),
+            inlineRecTimeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+
+            inlineRecWaveStack.leadingAnchor.constraint(equalTo: inlineRecTimeLabel.trailingAnchor, constant: 8),
+            inlineRecWaveStack.trailingAnchor.constraint(lessThanOrEqualTo: inlineRecView.trailingAnchor),
+            inlineRecWaveStack.centerYAnchor.constraint(equalTo: inlineRecView.centerYAnchor),
+            inlineRecWaveStack.heightAnchor.constraint(equalToConstant: 22)
+        ])
+
         placeholderLabel.text = "Ketik pesan"
         placeholderLabel.font = UIFont.systemFont(ofSize: 15)
         placeholderLabel.textColor = Theme.secondaryText
@@ -834,9 +898,9 @@ final class ChatRoomViewController: UIViewController {
             contextCloseButton.centerYAnchor.constraint(equalTo: contextBarView.centerYAnchor),
             contextCloseButton.widthAnchor.constraint(equalToConstant: 32),
 
-            recordingBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            recordingBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            recordingBarView.bottomAnchor.constraint(equalTo: composerContainer.topAnchor),
+            recordingBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            recordingBarView.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
+            recordingBarView.bottomAnchor.constraint(equalTo: composerContainer.topAnchor, constant: -4),
             recHeight,
 
             recordingLabel.leadingAnchor.constraint(equalTo: recordingBarView.leadingAnchor, constant: 14),
@@ -1488,6 +1552,10 @@ final class ChatRoomViewController: UIViewController {
     // MARK: - Actions (Kirim Teks, Edit, Balas, Voice Note, Foto/Video)
 
     @objc private func handleActionButtonTap() {
+        if isRecordingVoice {
+            stopAndSendRecording()
+            return
+        }
         let trimmed = (textView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             sendOrCommitText(trimmed)
@@ -1687,6 +1755,7 @@ final class ChatRoomViewController: UIViewController {
 
         do {
             let recorder = try AVAudioRecorder(url: fileURL, settings: settings)
+            recorder.isMeteringEnabled = true
             guard recorder.prepareToRecord(), recorder.record() else {
                 showAlert(title: "Gagal Rekam", message: "Mikrofon tidak dapat memulai perekaman.")
                 return
@@ -1695,20 +1764,44 @@ final class ChatRoomViewController: UIViewController {
             recordingFileURL = fileURL
             recordingStartDate = Date()
 
-            recordingLabel.text = "🔴 Merekam... 0:00"
-            recordingBarHeightConstraint?.constant = 44
-            UIView.animate(withDuration: 0.15) {
-                self.view.layoutIfNeeded()
-            }
+            setInlineRecordingUI(active: true)
 
             recordingTimer?.invalidate()
-            recordingTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                guard let self = self, let start = self.recordingStartDate else { return }
+            recordingTimer = Timer.scheduledTimer(withTimeInterval: 0.14, repeats: true) { [weak self] _ in
+                guard let self = self, let start = self.recordingStartDate, let rec = self.audioRecorder else { return }
                 let secs = Int(Date().timeIntervalSince(start))
-                self.recordingLabel.text = String(format: "🔴 Merekam... %d:%02d", secs / 60, secs % 60)
+                self.inlineRecTimeLabel.text = String(format: "%d:%02d", secs / 60, secs % 60)
+                rec.updateMeters()
+                let power = rec.averagePower(forChannel: 0) // -160...0 dB
+                let norm = max(0.12, min(1.0, CGFloat((power + 50) / 50)))
+                let h = 4 + norm * 16
+                if let bar = self.inlineRecWaveBars.first {
+                    self.inlineRecWaveBars.removeFirst()
+                    self.inlineRecWaveBars.append(bar)
+                    self.inlineRecWaveStack.removeArrangedSubview(bar)
+                    self.inlineRecWaveStack.addArrangedSubview(bar)
+                    bar.constraints.first(where: { $0.identifier == "waveH" })?.constant = h
+                }
             }
         } catch {
             showAlert(title: "Gagal Rekam", message: error.localizedDescription)
+        }
+    }
+
+    private func setInlineRecordingUI(active: Bool) {
+        textView.isHidden = active
+        placeholderLabel.isHidden = active || !(textView.text ?? "").isEmpty
+        inlineRecView.isHidden = !active
+        inlineRecTimeLabel.textColor = Theme.primaryText
+        if active {
+            inlineRecTimeLabel.text = "0:00"
+            attachButton.setImage(IconFactory.trash(size: 19, color: Theme.primaryText), for: .normal)
+            attachButton.tintColor = Theme.primaryText
+            actionButton.setImage(IconFactory.send(size: 20, color: .white), for: .normal)
+        } else {
+            attachButton.setImage(IconFactory.plus(size: 22, color: Theme.secondaryText), for: .normal)
+            attachButton.tintColor = Theme.secondaryText
+            updateActionButtonAppearance()
         }
     }
 
@@ -1722,10 +1815,7 @@ final class ChatRoomViewController: UIViewController {
             try? FileManager.default.removeItem(at: url)
         }
         recordingFileURL = nil
-        recordingBarHeightConstraint?.constant = 0
-        UIView.animate(withDuration: 0.15) {
-            self.view.layoutIfNeeded()
-        }
+        setInlineRecordingUI(active: false)
     }
 
     @objc private func stopAndSendRecording() {
@@ -1734,10 +1824,7 @@ final class ChatRoomViewController: UIViewController {
         audioRecorder?.stop()
         audioRecorder = nil
 
-        recordingBarHeightConstraint?.constant = 0
-        UIView.animate(withDuration: 0.15) {
-            self.view.layoutIfNeeded()
-        }
+        setInlineRecordingUI(active: false)
 
         guard let url = recordingFileURL else { return }
         recordingFileURL = nil
@@ -1751,14 +1838,29 @@ final class ChatRoomViewController: UIViewController {
         MatrixService.shared.configureUnverifiedDevicePolicy(for: room)
 
         var localEcho: MXEvent?
+        var initialEchoId: String?
+        // Salin VN keluar ke caches agar tetap bisa diputar setelah server mengganti eventId
+        let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let persistentURL = cachesDir.appendingPathComponent("vn_out_\(UUID().uuidString).m4a")
+        let sendURL: URL
+        if (try? FileManager.default.copyItem(at: url, to: persistentURL)) != nil {
+            sendURL = persistentURL
+        } else {
+            sendURL = url
+        }
         room.sendAudioFile(
-            localURL: url,
+            localURL: sendURL,
             mimeType: "audio/mp4",
             threadId: nil,
             localEcho: &localEcho
         ) { [weak self] response in
-            self?.handleSendCompletion(localEcho: localEcho, response: response)
+            if case .success(let serverEventId) = response, let sid = serverEventId, !sid.isEmpty {
+                MatrixService.shared.cacheOutgoingMediaURL(sendURL, forEventId: sid)
+            }
+            self?.handleSendCompletion(localEcho: localEcho, initialEchoId: initialEchoId, response: response)
         }
+        initialEchoId = localEcho?.eventId
+        MatrixService.shared.cacheOutgoingMediaURL(sendURL, forEventId: initialEchoId)
         appendLocalEcho(localEcho)
     }
 
@@ -1806,6 +1908,10 @@ final class ChatRoomViewController: UIViewController {
     // MARK: - Putar & Kirim Foto / Video
 
     @objc private func handleAttach() {
+        if isRecordingVoice {
+            cancelRecording()
+            return
+        }
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         if UIImagePickerController.isSourceTypeAvailable(.photoLibrary) {
             sheet.addAction(UIAlertAction(title: "Galeri", style: .default) { [weak self] _ in
@@ -2734,6 +2840,8 @@ private final class MessageBubbleCell: UITableViewCell {
 
         replyAccentBar.translatesAutoresizingMaskIntoConstraints = false
         replySenderLabel.font = UIFont.boldSystemFont(ofSize: 12)
+        replySenderLabel.lineBreakMode = .byTruncatingTail
+        replySenderLabel.setContentCompressionResistancePriority(UILayoutPriority(760), for: .horizontal)
         replySenderLabel.numberOfLines = 1
         replyBodyLabel.font = UIFont.systemFont(ofSize: 12)
         replyBodyLabel.numberOfLines = 2
@@ -3238,6 +3346,20 @@ private final class MessageBubbleCell: UITableViewCell {
 
         if msgType == "m.image" {
             if isViewOnce {
+                if MatrixService.shared.isMediaKnownFailed(for: event) {
+                    mediaMode = .none
+                    mediaActionButton.isHidden = true
+                    mediaButtonHeightConstraint?.isActive = false
+                    noticeIconView.isHidden = false
+                    noticeIconView.image = IconFactory.eye(visible: true, size: 15, color: Theme.secondaryText)
+                    noticeIconView.tintColor = Theme.secondaryText
+                    textRowStack.isHidden = false
+                    messageLabel.isHidden = false
+                    messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                    messageLabel.textColor = Theme.secondaryText
+                    messageLabel.text = "Foto sekali lihat"
+                    return
+                }
                 mediaActionButton.isHidden = false
                 mediaButtonHeightConstraint?.constant = 38
                 mediaButtonHeightConstraint?.isActive = true
@@ -3321,17 +3443,37 @@ private final class MessageBubbleCell: UITableViewCell {
         }
 
         if msgType == "m.audio" {
-            mediaMode = .audio
-            mediaActionButton.isHidden = false
-            mediaButtonHeightConstraint?.constant = 38
-            mediaButtonHeightConstraint?.isActive = true
             let durMs = (info?["duration"] as? Int) ?? 0
             let secs = max(1, durMs / 1000)
-            let durStr = durMs > 0 ? String(format: " (%d:%02d)", secs / 60, secs % 60) : ""
+            let durStr = durMs > 0 ? String(format: " · %d:%02d", secs / 60, secs % 60) : ""
+            if MatrixService.shared.isMediaKnownFailed(for: event) {
+                mediaMode = .none
+                mediaActionButton.isHidden = true
+                mediaButtonHeightConstraint?.isActive = false
+                noticeIconView.isHidden = false
+                noticeIconView.image = IconFactory.mic(size: 15, color: Theme.secondaryText)
+                noticeIconView.tintColor = Theme.secondaryText
+                textRowStack.isHidden = false
+                messageLabel.isHidden = false
+                messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                messageLabel.textColor = Theme.secondaryText
+                messageLabel.text = "Pesan suara\(durStr)"
+                return
+            }
+            mediaMode = .audio
+            mediaActionButton.isHidden = false
+            mediaButtonHeightConstraint?.constant = 32
+            mediaButtonHeightConstraint?.isActive = true
+            mediaActionButton.backgroundColor = .clear
+            mediaActionButton.layer.cornerRadius = 0
+            mediaActionButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 6)
+            mediaActionButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: -6)
             let iconImg = isPlayingAudio ? IconFactory.pause(size: 16, color: Theme.waTealGreen) : IconFactory.play(size: 16, color: Theme.waTealGreen)
             mediaActionButton.setImage(iconImg, for: .normal)
             mediaActionButton.tintColor = Theme.waTealGreen
-            mediaActionButton.setTitle((isPlayingAudio ? "Jeda Pesan Suara" : "Putar Pesan Suara") + durStr, for: .normal)
+            mediaActionButton.setTitleColor(Theme.primaryText, for: .normal)
+            mediaActionButton.titleLabel?.font = UIFont.systemFont(ofSize: max(13, Theme.currentFontScale.messageFontSize - 1), weight: .medium)
+            mediaActionButton.setTitle((isPlayingAudio ? "Memutar" : "Pesan suara") + durStr, for: .normal)
             textRowStack.isHidden = true
             messageLabel.isHidden = true
             return
@@ -3345,6 +3487,20 @@ private final class MessageBubbleCell: UITableViewCell {
                 || body.lowercased().hasSuffix(".gif")
 
             if isGifVideo && !isViewOnce {
+                if MatrixService.shared.isMediaKnownFailed(for: event) {
+                    loopingGifView.isHidden = true
+                    loopingGifHeightConstraint?.isActive = false
+                    loopingGifWidthConstraint?.isActive = false
+                    noticeIconView.isHidden = false
+                    noticeIconView.image = IconFactory.video(size: 15, color: Theme.secondaryText)
+                    noticeIconView.tintColor = Theme.secondaryText
+                    textRowStack.isHidden = false
+                    messageLabel.isHidden = false
+                    messageLabel.font = UIFont.systemFont(ofSize: max(12, Theme.currentFontScale.messageFontSize - 1))
+                    messageLabel.textColor = Theme.secondaryText
+                    messageLabel.text = "GIF"
+                    return
+                }
                 loopingGifView.isHidden = false
                 loopingGifHeightConstraint?.constant = 170
                 loopingGifWidthConstraint?.constant = 215

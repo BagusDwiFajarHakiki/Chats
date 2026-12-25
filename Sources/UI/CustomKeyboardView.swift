@@ -52,7 +52,7 @@ final class CustomKeyboardView: UIView {
     private var lastT9Index = 0
     private var lastT9Time: TimeInterval = 0
     private let t9Map: [String: String] = [
-        "1": "\"?()1",
+        "1": ".\"?()1",
         "2": "abc2",
         "3": "def3",
         "4": "ghi4",
@@ -583,7 +583,7 @@ final class CustomKeyboardView: UIView {
 
     private func buildT9Rows() {
         let rows: [[(String, String)]] = [
-            [("1", "\"?()"), ("2", "abc"), ("3", "def")],
+            [("1", ".\"?()"), ("2", "abc"), ("3", "def")],
             [("4", "ghi"), ("5", "jkl"), ("6", "mno")],
             [("7", "pqrs"), ("8", "tuv"), ("9", "wxyz")],
             [(",", ""), ("0", "␣"), (".", "")]
@@ -624,12 +624,12 @@ final class CustomKeyboardView: UIView {
                     shiftLP.minimumPressDuration = 0.35
                     keyBtn.addGestureRecognizer(shiftLP)
                 } else if digit == "." {
-                    keyBtn.setTitle(". ⌫", for: .normal)
-                    keyBtn.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+                    keyBtn.setTitle("⌫", for: .normal)
+                    keyBtn.titleLabel?.font = UIFont.systemFont(ofSize: 20, weight: .regular)
                     keyBtn.setTitleColor(textColor, for: .normal)
-                    let dotLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDotLongPress(_:)))
-                    dotLP.minimumPressDuration = 0.35
-                    keyBtn.addGestureRecognizer(dotLP)
+                    let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
+                    delLP.minimumPressDuration = 0.35
+                    keyBtn.addGestureRecognizer(delLP)
                 } else {
                     let popLP = UILongPressGestureRecognizer(target: self, action: #selector(handleT9DigitLongPress(_:)))
                     popLP.minimumPressDuration = 0.32
