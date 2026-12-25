@@ -115,7 +115,7 @@ final class CustomKeyboardView: UIView {
 
     func applyTheme() {
         backgroundColor = Theme.isDark ? UIColor(white: 0.12, alpha: 1) : UIColor(red: 209/255, green: 213/255, blue: 219/255, alpha: 1)
-        t9PopupContainer.backgroundColor = Theme.inputBackground
+        t9PopupContainer.backgroundColor = Theme.cardBackground
         cachedEmojiScrollView = nil
         buildShortcutBar()
         rebuildKeys()
@@ -144,12 +144,9 @@ final class CustomKeyboardView: UIView {
         addSubview(keysContainer)
 
         t9PopupContainer.isHidden = true
-        t9PopupContainer.backgroundColor = Theme.inputBackground
+        t9PopupContainer.backgroundColor = Theme.cardBackground
         t9PopupContainer.layer.cornerRadius = 20
-        t9PopupContainer.layer.shadowColor = UIColor.black.cgColor
-        t9PopupContainer.layer.shadowOpacity = 0.22
-        t9PopupContainer.layer.shadowRadius = 6
-        t9PopupContainer.layer.shadowOffset = CGSize(width: 0, height: 2)
+        t9PopupContainer.layer.shadowOpacity = 0
         t9PopupContainer.translatesAutoresizingMaskIntoConstraints = false
 
         t9PopupBar.axis = .horizontal
@@ -277,7 +274,7 @@ final class CustomKeyboardView: UIView {
                 lbl.textColor = idx == 0 ? .white : (Theme.isDark ? .white : .black)
                 t9PopupBar.addArrangedSubview(lbl)
             }
-            t9PopupContainer.backgroundColor = Theme.inputBackground
+            t9PopupContainer.backgroundColor = Theme.cardBackground
             t9PopupContainer.isHidden = false
             bringSubviewToFront(t9PopupContainer)
         } else if gesture.state == .changed {

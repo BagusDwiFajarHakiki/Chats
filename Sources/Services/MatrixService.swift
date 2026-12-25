@@ -347,10 +347,9 @@ final class MatrixService {
     private func scheduleRoomsUpdatedNotification() {
         roomsUpdateWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            self?.cachedLastPreviews.removeAll()
-            self?.cachedLastSenders.removeAll()
-            self?.cachedLastEventIds.removeAll()
-            self?.decryptLatestRoomPreviewsIfNeeded()
+            guard let self = self else { return }
+            self.cachedLastPreviews.removeAll()
+            self.decryptLatestRoomPreviewsIfNeeded()
             NotificationCenter.default.post(name: .matrixRoomsUpdated, object: nil)
         }
         roomsUpdateWorkItem = item
@@ -1428,32 +1427,60 @@ final class MatrixService {
             return RoomLastMessageInfo(preview: "Undangan obrolan baru", isOutgoing: false, sentState: MXEventSentStateSent, isReadByOther: false)
         }
 
-        let cachedSender = cachedLastSenders[room.roomId]
-        let cachedEid = cachedLastEventIds[room.roomId]
         let myUserId = session?.myUserId
         let last = summary.lastMessage
         let rawLastSender = last?.sender
         let resolvedTs = last?.originServerTs ?? 0
         let lastEventId = (last?.eventId.isEmpty == false) ? last?.eventId : nil
-        let isServerSameOrOlder = (lastEventId == cachedEid)
-            || (rawLastSender?.lowercased() == myUserId?.lowercased())
-            || (cachedLastOutgoingTs[room.roomId] ?? 0) >= resolvedTs
+
+        // Baca event terbaru yang valid langsung dari store lokal sebagai ground truth
+        // (mengatasi MatrixSDK 0.23.19 yang sering mengosongkan/meninggalkan sender lama pada summary.lastMessage setelah kirim lokal)
+        var storeLatestSender: String?
+        var storeLatestEventId: String?
+        var storeLatestTs: UInt64 = 0
+        var storeLatestSentState: MXEventSentState?
+        if let enumerator = room.enumeratorForStoredMessages {
+            var checked = 0
+            while checked < 8, let ev = enumerator.nextEvent {
+                checked += 1
+                if ev.isRedactedEvent() || ev.isEdit() { continue }
+                let isSupported = (ev.eventType == .roomMessage || ev.type == kMXEventTypeStringSticker || ev.eventType == .roomEncrypted)
+                if isSupported {
+                    storeLatestSender = ev.sender
+                    storeLatestEventId = ev.eventId
+                    storeLatestTs = ev.originServerTs
+                    storeLatestSentState = ev.sentState
+                    break
+                }
+            }
+        }
+
+        let cachedSender = cachedLastSenders[room.roomId]
+        let cachedEid = cachedLastEventIds[room.roomId]
+        let storeIsNewerOrSame = (storeLatestSender != nil && storeLatestTs >= resolvedTs)
+        let effectiveSender = storeIsNewerOrSame ? storeLatestSender : ((rawLastSender?.isEmpty == false) ? rawLastSender : nil)
+        let effectiveEventId = storeIsNewerOrSame ? storeLatestEventId : lastEventId
+        let effectiveTs = storeIsNewerOrSame ? storeLatestTs : resolvedTs
+
+        let isServerSameOrOlder = (effectiveEventId != nil && effectiveEventId == cachedEid)
+            || (effectiveSender?.lowercased() == myUserId?.lowercased())
+            || (cachedLastOutgoingTs[room.roomId] ?? 0) >= effectiveTs
         let preferCachedOutgoing = (cachedSender?.lowercased() == myUserId?.lowercased()) && isServerSameOrOlder
 
         var rawPreview = lastMessagePreview(for: room)
         if rawPreview.hasPrefix("> ") {
             rawPreview = stripReplyFallback(from: rawPreview)
         }
-        if !preferCachedOutgoing, let serverSender = rawLastSender, !serverSender.isEmpty {
+        if !preferCachedOutgoing, let serverSender = effectiveSender, !serverSender.isEmpty {
             cachedLastSenders[room.roomId] = serverSender
             cachedLastOutgoingTs.removeValue(forKey: room.roomId)
         }
         let resolvedSender = preferCachedOutgoing
             ? cachedSender
-            : (((rawLastSender?.isEmpty == false) ? rawLastSender : nil) ?? cachedSender)
+            : (effectiveSender ?? cachedSender)
         let resolvedEventId = preferCachedOutgoing
-            ? (cachedEid ?? lastEventId)
-            : (lastEventId ?? cachedEid)
+            ? (cachedEid ?? effectiveEventId)
+            : (effectiveEventId ?? cachedEid)
 
         let hasPendingOutgoing = !(room.outgoingMessages() ?? []).isEmpty
         let isOutgoing = (resolvedSender != nil && myUserId != nil && resolvedSender?.lowercased() == myUserId?.lowercased())
@@ -1473,6 +1500,9 @@ final class MatrixService {
             } else if !pending.isEmpty && resolvedSender == nil {
                 // Ada pending tapi belum di-resolve dari server
                 sentState = pending.last?.sentState ?? MXEventSentStateSent
+            } else if storeIsNewerOrSame, let st = storeLatestSentState,
+                      storeLatestSender?.lowercased() == myUserId?.lowercased() {
+                sentState = st
             } else if summary.sentStatus == .sentFailed || summary.sentStatus == .sentFailedDueToUnknownDevices {
                 sentState = MXEventSentStateFailed
             } else {

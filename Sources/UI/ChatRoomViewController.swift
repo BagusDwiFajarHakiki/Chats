@@ -687,8 +687,8 @@ final class ChatRoomViewController: UIViewController {
         dismissTap.delegate = self
         tableView.addGestureRecognizer(dismissTap)
 
-        tableView.contentInset = UIEdgeInsets(top: 28, left: 0, bottom: 6, right: 0)
-        tableView.scrollIndicatorInsets = UIEdgeInsets(top: 28, left: 0, bottom: 6, right: 0)
+        tableView.contentInset = UIEdgeInsets(top: 28, left: 0, bottom: 2, right: 0)
+        tableView.scrollIndicatorInsets = UIEdgeInsets(top: 28, left: 0, bottom: 2, right: 0)
         view.addSubview(tableView)
     }
 
@@ -882,7 +882,7 @@ final class ChatRoomViewController: UIViewController {
 
             contextBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             contextBarView.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
-            contextBarView.bottomAnchor.constraint(equalTo: recordingBarView.topAnchor, constant: -4),
+            contextBarView.bottomAnchor.constraint(equalTo: recordingBarView.topAnchor, constant: 0),
             ctxHeight,
 
             accentStrip.leadingAnchor.constraint(equalTo: contextBarView.leadingAnchor, constant: 10),
@@ -900,7 +900,7 @@ final class ChatRoomViewController: UIViewController {
 
             recordingBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             recordingBarView.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
-            recordingBarView.bottomAnchor.constraint(equalTo: composerContainer.topAnchor, constant: -4),
+            recordingBarView.bottomAnchor.constraint(equalTo: composerContainer.topAnchor, constant: 0),
             recHeight,
 
             recordingLabel.leadingAnchor.constraint(equalTo: recordingBarView.leadingAnchor, constant: 14),
@@ -919,7 +919,7 @@ final class ChatRoomViewController: UIViewController {
             bottomConstraint,
 
             composerPillView.topAnchor.constraint(equalTo: composerContainer.topAnchor, constant: 6),
-            composerPillView.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -8),
+            composerPillView.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -6),
             composerPillView.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor, constant: 8),
             composerPillView.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
 
@@ -935,7 +935,7 @@ final class ChatRoomViewController: UIViewController {
             tvHeight,
 
             actionButton.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor, constant: -8),
-            actionButton.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -8),
+            actionButton.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -6),
             actionButton.widthAnchor.constraint(equalToConstant: 40),
             actionButton.heightAnchor.constraint(equalToConstant: 40)
         ])
