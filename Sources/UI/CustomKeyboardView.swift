@@ -25,6 +25,9 @@ final class CustomKeyboardView: UIView {
     private var cachedEmojiScrollView: UIScrollView?
     private var hasTextInComposer = false
     private weak var sendKeyButton: UIButton?
+    private let lDeleteButton = LShapedDeleteButton()
+    private weak var lDeleteTopSpacer: UIView?
+    private weak var lDeleteBottomSpacer: UIView?
     private let qwertyPopupView = UILabel()
     private let qwertyPopupIcon = UIImageView()
     private let t9PopupContainer = UIView()
@@ -121,6 +124,12 @@ final class CustomKeyboardView: UIView {
         rebuildKeys()
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        keysContainer.layoutIfNeeded()
+        updateLDeleteGeometry()
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         applyTheme()
@@ -142,6 +151,16 @@ final class CustomKeyboardView: UIView {
 
         addSubview(shortcutBar)
         addSubview(keysContainer)
+
+        lDeleteButton.isHidden = true
+        lDeleteButton.onTap = { [weak self] in
+            guard let self = self, !self.isPanningScroll else { return }
+            self.onDeleteBackward?()
+        }
+        let lDelLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
+        lDelLP.minimumPressDuration = 0.35
+        lDeleteButton.addGestureRecognizer(lDelLP)
+        keysContainer.addSubview(lDeleteButton)
 
         t9PopupContainer.isHidden = true
         t9PopupContainer.backgroundColor = Theme.cardBackground
@@ -210,7 +229,8 @@ final class CustomKeyboardView: UIView {
         } else if gesture.state == .changed {
             let dy = gesture.translation(in: self).y
             if let onScrollDelta = onScrollDelta {
-                if isPanningScroll || abs(dy) > 8 {
+                // Ambang 22pt agar ketikan cepat/diagonal di QWERTY tidak salah dianggap scroll
+                if isPanningScroll || abs(dy) > 22 {
                     isPanningScroll = true
                     gesture.setTranslation(.zero, in: self)
                     onScrollDelta(dy)
@@ -224,10 +244,8 @@ final class CustomKeyboardView: UIView {
                 gesture.setTranslation(.zero, in: self)
                 onScrollDown?()
             }
-        } else if gesture.state == .ended || gesture.state == .cancelled {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                self?.isPanningScroll = false
-            }
+        } else if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
+            isPanningScroll = false
         }
     }
 
@@ -377,6 +395,10 @@ final class CustomKeyboardView: UIView {
 
     private func rebuildKeys() {
         UIView.performWithoutAnimation {
+            lDeleteTopSpacer = nil
+            lDeleteBottomSpacer = nil
+            lDeleteButton.isHidden = true
+            sendKeyButton = nil
             keysContainer.arrangedSubviews.forEach { $0.removeFromSuperview() }
             switch mode {
             case .qwerty:
@@ -389,7 +411,55 @@ final class CustomKeyboardView: UIView {
                 buildEmojiRows()
             }
             keysContainer.layoutIfNeeded()
+            updateLDeleteGeometry()
         }
+    }
+
+    private func updateLDeleteGeometry() {
+        guard (mode == .qwerty || mode == .symbols),
+              let topSpacer = lDeleteTopSpacer,
+              let bottomSpacer = lDeleteBottomSpacer,
+              topSpacer.superview != nil,
+              bottomSpacer.superview != nil else {
+            lDeleteButton.isHidden = true
+            return
+        }
+        let topRect = topSpacer.convert(topSpacer.bounds, to: keysContainer)
+        let bottomRect = bottomSpacer.convert(bottomSpacer.bounds, to: keysContainer)
+        guard topRect.width > 8, bottomRect.width > 8, bottomRect.height > 8 else {
+            lDeleteButton.isHidden = true
+            return
+        }
+        let unionFrame = topRect.union(bottomRect)
+        lDeleteButton.frame = unionFrame
+        let localTop = CGRect(
+            x: topRect.minX - unionFrame.minX,
+            y: topRect.minY - unionFrame.minY,
+            width: topRect.width,
+            height: topRect.height
+        )
+        let localBottom = CGRect(
+            x: bottomRect.minX - unionFrame.minX,
+            y: bottomRect.minY - unionFrame.minY,
+            width: bottomRect.width,
+            height: bottomRect.height
+        )
+        let fill = Theme.isDark
+            ? UIColor(white: 0.20, alpha: 1)
+            : UIColor(red: 173/255, green: 179/255, blue: 188/255, alpha: 1)
+        let highlight = Theme.isDark
+            ? UIColor(white: 0.34, alpha: 1)
+            : UIColor(red: 145/255, green: 152/255, blue: 162/255, alpha: 1)
+        let iconColor: UIColor = Theme.isDark ? .white : .black
+        lDeleteButton.configure(
+            topRect: localTop,
+            bottomRect: localBottom,
+            fillColor: fill,
+            highlightColor: highlight,
+            iconColor: iconColor
+        )
+        lDeleteButton.isHidden = false
+        keysContainer.bringSubviewToFront(lDeleteButton)
     }
 
     private func buildEmojiRows() {
@@ -426,7 +496,7 @@ final class CustomKeyboardView: UIView {
         for row in rows {
             let stack = UIStackView()
             stack.axis = .horizontal
-            stack.spacing = 4
+            stack.spacing = 2.5
             stack.distribution = .fillEqually
             stack.heightAnchor.constraint(equalToConstant: 32).isActive = true
             for emoji in row {
@@ -478,7 +548,7 @@ final class CustomKeyboardView: UIView {
         for (idx, row) in rows.enumerated() {
             let stack = UIStackView()
             stack.axis = .horizontal
-            stack.spacing = 4
+            stack.spacing = 2.5
             stack.distribution = .fillEqually
             if idx == 2 {
                 let shiftColor: UIColor = Theme.isDark ? .white : .black
@@ -513,20 +583,17 @@ final class CustomKeyboardView: UIView {
                         hintLbl.trailingAnchor.constraint(equalTo: keyBtn.trailingAnchor, constant: -3)
                     ])
                     let symLP = UILongPressGestureRecognizer(target: self, action: #selector(handleQwertySymbolLongPress(_:)))
-                    symLP.minimumPressDuration = 0.32
+                    symLP.minimumPressDuration = 0.38
                     keyBtn.addGestureRecognizer(symLP)
                 }
                 stack.addArrangedSubview(keyBtn)
             }
             if idx == 2 {
-                let del = makeSpecialKey(title: "⌫", widthMultiplier: 1.2) { [weak self] in
-                    self?.onDeleteBackward?()
-                }
-                del.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .medium)
-                let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
-                delLP.minimumPressDuration = 0.35
-                del.addGestureRecognizer(delLP)
-                stack.addArrangedSubview(del)
+                let topSpacer = UIView()
+                topSpacer.isUserInteractionEnabled = false
+                topSpacer.backgroundColor = .clear
+                lDeleteTopSpacer = topSpacer
+                stack.addArrangedSubview(topSpacer)
             }
             keysContainer.addArrangedSubview(stack)
         }
@@ -542,7 +609,7 @@ final class CustomKeyboardView: UIView {
         for (idx, row) in rows.enumerated() {
             let stack = UIStackView()
             stack.axis = .horizontal
-            stack.spacing = 4
+            stack.spacing = 2.5
             stack.distribution = .fillEqually
             if idx == 2 {
                 let shiftColor: UIColor = Theme.isDark ? .white : .black
@@ -558,14 +625,11 @@ final class CustomKeyboardView: UIView {
                 })
             }
             if idx == 2 {
-                let del = makeSpecialKey(title: "⌫", widthMultiplier: 1.0) { [weak self] in
-                    self?.onDeleteBackward?()
-                }
-                del.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .medium)
-                let delLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
-                delLP.minimumPressDuration = 0.35
-                del.addGestureRecognizer(delLP)
-                stack.addArrangedSubview(del)
+                let topSpacer = UIView()
+                topSpacer.isUserInteractionEnabled = false
+                topSpacer.backgroundColor = .clear
+                lDeleteTopSpacer = topSpacer
+                stack.addArrangedSubview(topSpacer)
             }
             keysContainer.addArrangedSubview(stack)
         }
@@ -660,8 +724,8 @@ final class CustomKeyboardView: UIView {
     private func buildBottomRow() -> UIStackView {
         let stack = UIStackView()
         stack.axis = .horizontal
-        stack.spacing = 4
-        stack.distribution = .fillProportionally
+        stack.spacing = 2.5
+        stack.distribution = .fill
 
         let symTitle = (mode == .symbols) ? "ABC" : "123"
         let sym = makeSpecialKey(title: symTitle, widthMultiplier: 1.0) { [weak self] in
@@ -682,21 +746,16 @@ final class CustomKeyboardView: UIView {
             guard let self = self, !self.isPanningScroll else { return }
             self.onInsertText?(".")
         }
-        let send = makeSpecialKey(title: "Kirim", widthMultiplier: 1.0) { [weak self] in
-            guard let self = self, self.hasTextInComposer else { return }
-            self.onReturn?()
-        }
-        send.backgroundColor = Theme.waTealGreen
-        send.setTitleColor(.white, for: .normal)
-        send.isEnabled = hasTextInComposer
-        send.alpha = hasTextInComposer ? 1.0 : 0.45
-        sendKeyButton = send
+        let bottomSpacer = UIView()
+        bottomSpacer.isUserInteractionEnabled = false
+        bottomSpacer.backgroundColor = .clear
+        lDeleteBottomSpacer = bottomSpacer
 
         stack.addArrangedSubview(sym)
         stack.addArrangedSubview(emojiBtn)
         stack.addArrangedSubview(space)
         stack.addArrangedSubview(dot)
-        stack.addArrangedSubview(send)
+        stack.addArrangedSubview(bottomSpacer)
 
         sym.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.14).isActive = true
         emojiBtn.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
@@ -706,11 +765,13 @@ final class CustomKeyboardView: UIView {
     }
 
     private func makeKey(title: String, fontSize: CGFloat = 17, action: @escaping () -> Void) -> UIButton {
-        let btn = ActionButton(type: .system)
+        let btn = ActionButton(type: .custom)
         btn.setTitle(title, for: .normal)
         btn.titleLabel?.font = UIFont.systemFont(ofSize: fontSize, weight: .regular)
         btn.setTitleColor(Theme.isDark ? .white : .black, for: .normal)
-        btn.backgroundColor = Theme.isDark ? UIColor(white: 0.28, alpha: 1) : .white
+        btn.normalBackgroundColor = Theme.isDark ? UIColor(white: 0.28, alpha: 1) : .white
+        btn.highlightedBackgroundColor = Theme.isDark ? UIColor(white: 0.44, alpha: 1) : UIColor(red: 215/255, green: 220/255, blue: 226/255, alpha: 1)
+        btn.backgroundColor = btn.normalBackgroundColor
         btn.layer.cornerRadius = 5
         btn.onTap = action
         return btn
@@ -728,8 +789,109 @@ final class CustomKeyboardView: UIView {
     }
 }
 
+private final class LShapedDeleteButton: UIControl {
+    var onTap: (() -> Void)?
+
+    private let shapeLayer = CAShapeLayer()
+    private let iconLabel = UILabel()
+    private var currentPath = UIBezierPath()
+    private var fillColor: UIColor = UIColor(white: 0.20, alpha: 1)
+    private var highlightColor: UIColor = UIColor(white: 0.34, alpha: 1)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        layer.addSublayer(shapeLayer)
+        iconLabel.text = "⌫"
+        iconLabel.font = UIFont.systemFont(ofSize: 19, weight: .regular)
+        iconLabel.textAlignment = .center
+        iconLabel.isUserInteractionEnabled = false
+        addSubview(iconLabel)
+        addTarget(self, action: #selector(didTap), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        backgroundColor = .clear
+        layer.addSublayer(shapeLayer)
+        iconLabel.text = "⌫"
+        iconLabel.font = UIFont.systemFont(ofSize: 19, weight: .regular)
+        iconLabel.textAlignment = .center
+        iconLabel.isUserInteractionEnabled = false
+        addSubview(iconLabel)
+        addTarget(self, action: #selector(didTap), for: .touchUpInside)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            shapeLayer.fillColor = (isHighlighted ? highlightColor : fillColor).cgColor
+        }
+    }
+
+    func configure(
+        topRect: CGRect,
+        bottomRect: CGRect,
+        fillColor: UIColor,
+        highlightColor: UIColor,
+        iconColor: UIColor
+    ) {
+        self.fillColor = fillColor
+        self.highlightColor = highlightColor
+        iconLabel.textColor = iconColor
+
+        let xTopLeft = topRect.minX
+        let xBotLeft = bottomRect.minX
+        let xRight = max(topRect.maxX, bottomRect.maxX)
+        let yTop = topRect.minY
+        let yMid = bottomRect.minY
+        let yBottom = bottomRect.maxY
+
+        let path: UIBezierPath
+        if xBotLeft < xTopLeft - 2 {
+            let maxR = min(topRect.width, bottomRect.height, xTopLeft - xBotLeft) * 0.5
+            let r = max(0, min(5, maxR))
+            let p0 = CGPoint(x: xTopLeft, y: yTop)
+            let p1 = CGPoint(x: xRight, y: yTop)
+            let p2 = CGPoint(x: xRight, y: yBottom)
+            let p3 = CGPoint(x: xBotLeft, y: yBottom)
+            let p4 = CGPoint(x: xBotLeft, y: yMid)
+            let p5 = CGPoint(x: xTopLeft, y: yMid)
+            path = UIBezierPath()
+            path.move(to: CGPoint(x: xTopLeft, y: (yTop + yMid) * 0.5))
+            path.addArc(tangent1End: p0, tangent2End: p1, radius: r)
+            path.addArc(tangent1End: p1, tangent2End: p2, radius: r)
+            path.addArc(tangent1End: p2, tangent2End: p3, radius: r)
+            path.addArc(tangent1End: p3, tangent2End: p4, radius: r)
+            path.addArc(tangent1End: p4, tangent2End: p5, radius: r)
+            path.addArc(tangent1End: p5, tangent2End: p0, radius: r)
+            path.close()
+        } else {
+            path = UIBezierPath(roundedRect: CGRect(x: xBotLeft, y: yTop, width: xRight - xBotLeft, height: yBottom - yTop), cornerRadius: 5)
+        }
+
+        currentPath = path
+        shapeLayer.frame = bounds
+        shapeLayer.path = path.cgPath
+        shapeLayer.fillColor = (isHighlighted ? highlightColor : fillColor).cgColor
+
+        iconLabel.frame = CGRect(x: 0, y: 0, width: 32, height: 28)
+        iconLabel.center = CGPoint(x: bottomRect.midX, y: bottomRect.midY)
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard bounds.contains(point) else { return false }
+        return currentPath.contains(point)
+    }
+
+    @objc private func didTap() {
+        onTap?()
+    }
+}
+
 private final class ActionButton: UIButton {
     var onTap: (() -> Void)?
+    var normalBackgroundColor: UIColor?
+    var highlightedBackgroundColor: UIColor?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -739,6 +901,20 @@ private final class ActionButton: UIButton {
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            if let normal = normalBackgroundColor, let highlighted = highlightedBackgroundColor {
+                backgroundColor = isHighlighted ? highlighted : normal
+            }
+        }
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // Perluas area tekan secara tak terlihat agar celah antar tombol tetap responsif
+        let expanded = bounds.insetBy(dx: -1.5, dy: -2.0)
+        return expanded.contains(point)
     }
 
     @objc private func didTap() {
