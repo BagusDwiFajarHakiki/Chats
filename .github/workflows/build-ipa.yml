@@ -27,7 +27,13 @@ jobs:
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+            curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xcodegen.zip
+            unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen_bin
+            sudo cp -R /tmp/xcodegen_bin/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+            sudo mkdir -p /usr/local/share
+            sudo cp -R /tmp/xcodegen_bin/xcodegen/share/xcodegen /usr/local/share/xcodegen
+            sudo chmod +x /usr/local/bin/xcodegen
+            xcodegen --version
           fi
 
       - name: Generate Xcode project
