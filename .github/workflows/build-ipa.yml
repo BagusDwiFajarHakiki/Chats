@@ -8,7 +8,7 @@ on:
 jobs:
   build-ipa:
     name: Build Chats
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 25
 
     steps:
@@ -38,7 +38,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Pods
-          key: ${{ runner.os }}-pods-v2-${{ hashFiles('Podfile') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pods-v2-${{ hashFiles('Podfile') }}
 
       - name: Install CocoaPods dependencies
         run: |
@@ -49,9 +49,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/DerivedData
-          key: ${{ runner.os }}-derived-v2-${{ hashFiles('Podfile', 'project.yml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-derived-v2-${{ hashFiles('Podfile', 'project.yml') }}
           restore-keys: |
-            ${{ runner.os }}-derived-v2-
+            ${{ runner.os }}-${{ runner.arch }}-derived-v2-
 
       - name: Build and Archive (Release, arm64)
         run: |
